@@ -179,3 +179,31 @@ test("a saved generic artwork label takes the Gelato name; a typed one is kept",
   assert.equal(typed.label, "Upload_your_photo");
   assert.equal(auto.label, "Artwork (print area 1)");
 });
+
+test("a text field is titled by its Gelato name, whatever title was saved", () => {
+  // Saved on the live pet-and-owner mug: the titles were on each other's
+  // fields, so the top name printed at the bottom.
+  const layers = normalizeLayers([
+    { type: "text", name: "Name (bottom)", label: "Name (Top)", zIndex: 1, text: { content: "Milo" } },
+    { type: "text", name: "& (fixed)", label: "And", zIndex: 2, editable: false, text: { content: "&" } },
+    { type: "text", name: "Name (Top)", label: "Name (Bottom)", zIndex: 3, text: { content: "Brandon" } },
+  ]);
+
+  assert.deepEqual(
+    layers.map((layer) => [layer.name, layer.label]),
+    [
+      ["Name (bottom)", "Name (bottom)"],
+      ["& (fixed)", "&"],
+      ["Name (Top)", "Name (Top)"],
+    ],
+  );
+});
+
+test("a text field Gelato named generically keeps the title saved for it", () => {
+  // "Copy of Text 4" tells a customer nothing, so the saved title stands.
+  const layers = normalizeLayers([
+    { type: "text", name: "Copy of Text 4", label: "Your name", zIndex: 1, text: { content: "Emily" } },
+  ]);
+
+  assert.equal(layers[0].label, "Your name");
+});
