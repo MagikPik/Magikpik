@@ -375,18 +375,29 @@ test("a product with no image of its own still renders a base", () => {
 /**
  * The progress display shown while artwork is generated.
  *
- * It exists because a spinning circle is fine for two seconds and wrong for
- * fifty: it says "busy" but never "getting somewhere", so a long wait reads as
- * a frozen page and the customer reloads — losing the generation they have
- * already waited through.
+ * A spinning dial, not a bar. The wait runs from 30 seconds to three minutes
+ * and nothing reports how far along it is, so a bar could only guess — and a
+ * guessed bar that fills and then sits at the end reads as a frozen page.
  */
 
-test("a progress bar is rendered, hidden until generation starts", () => {
+test("a spinning dial is rendered, hidden until generation starts", () => {
   const html = render();
 
   assert.match(html, /id="mtcp-progress" hidden/, "must not show before Generate is pressed");
-  assert.match(html, /role="progressbar"/, "real semantics, not a decorative div");
-  assert.match(html, /aria-valuemin="0"/);
+  assert.match(html, /class="mtcp__progress-dial" aria-hidden="true"/);
+});
+
+test("nothing on the page claims a percentage it cannot know", () => {
+  const html = render();
+
+  assert.doesNotMatch(html, /role="progressbar"/);
+  assert.doesNotMatch(html, /mtcp__progress-fill/);
+});
+
+test("the customer is told up front how long the wait can be", () => {
+  const html = render();
+
+  assert.match(html, /up to 3 minutes\. Please keep this page open\./);
 });
 
 test("the wait is narrated in words and in seconds", () => {

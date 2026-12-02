@@ -706,34 +706,51 @@ const STYLES = `
 /* ---- generation progress ---- */
 
 /*
- * Shown while the artwork is being drawn, which can take most of a minute.
+ * Shown while the artwork is drawn or the product preview is rendered. Either
+ * can take anywhere from 30 seconds to three minutes, and nothing reports how
+ * far along it is.
  *
- * A plain bar and a line of text, in the shop's own colours. Nothing that
- * performs machine activity at the customer.
- *
- * The fill transitions rather than animates. It moves only when the script
- * sets a new width, so it cannot keep sliding after a failure and imply
- * progress that has stopped.
+ * So this is a spinning dial, not a bar. A bar has an end, and a wait of
+ * unknown length either reaches that end early and sits there looking frozen,
+ * or crawls so slowly it looks stuck. A dial promises only "working", which is
+ * the one thing actually known. The words, the running clock and the line
+ * saying how long it can take do the reassuring.
  */
 .mtcp__progress {
+  align-items: center;
+  display: flex;
+  gap: 14px;
   margin: 14px 0 0;
   max-width: 420px;
 }
 
-.mtcp__progress-track {
-  background: rgba(0, 0, 0, 0.08);
-  border-radius: 999px;
-  height: 6px;
-  overflow: hidden;
-  width: 100%;
+.mtcp__progress-dial {
+  animation: mtcp-spin 0.9s linear infinite;
+  border: 3px solid rgba(0, 0, 0, 0.12);
+  border-radius: 50%;
+  border-top-color: var(--mtc-accent, #1f5560);
+  box-sizing: border-box;
+  flex: none;
+  height: 32px;
+  width: 32px;
 }
 
-.mtcp__progress-fill {
-  background: var(--mtc-accent, #1f5560);
-  border-radius: 999px;
-  height: 100%;
-  transition: width 0.45s ease-out;
-  width: 0%;
+/* Finished: a closed, still ring for the moment before it clears. */
+.mtcp__progress.is-done .mtcp__progress-dial {
+  animation: none;
+  border-color: var(--mtc-accent, #1f5560);
+}
+
+.mtcp__progress-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.mtcp__progress-hint {
+  color: var(--mtc-muted, #6a7078);
+  font-size: 13px;
+  margin: 2px 0 0;
+  opacity: 0.85;
 }
 
 .mtcp__progress-text {
@@ -743,7 +760,7 @@ const STYLES = `
   font-size: 14px;
   gap: 8px;
   justify-content: space-between;
-  margin: 8px 0 0;
+  margin: 0;
 }
 
 /* Tabular figures so a rising counter does not jiggle the line. */
@@ -752,8 +769,9 @@ const STYLES = `
   opacity: 0.75;
 }
 
+/* Slowed, not stopped: a still dial is the frozen page this exists to avoid. */
 @media (prefers-reduced-motion: reduce) {
-  .mtcp__progress-fill { transition: none; }
+  .mtcp__progress-dial { animation-duration: 2.4s; }
 }
 
 .mtcp__note {
@@ -1135,13 +1153,9 @@ const SCRIPT = `
     cart: el("mtcp-cart"),
     generate: el("mtcp-generate"),
     progress: el("mtcp-progress"),
-    progressTrack: el("mtcp-progress-track"),
-    progressFill: el("mtcp-progress-fill"),
     progressStage: el("mtcp-progress-stage"),
     progressTime: el("mtcp-progress-time"),
     previewProgress: el("mtcp-preview-progress"),
-    previewProgressTrack: el("mtcp-preview-progress-track"),
-    previewProgressFill: el("mtcp-preview-progress-fill"),
     previewProgressStage: el("mtcp-preview-progress-stage"),
     previewProgressTime: el("mtcp-preview-progress-time"),
     preview: el("mtcp-preview"),
@@ -1306,196 +1320,146 @@ const SCRIPT = `
   /*
    * The stages a customer is told about, and when.
    *
-   * Wording only — none of these correspond to a real step the server reports,
-   * and pretending otherwise would be a lie told at 40%. What they honestly do
-   * is mark the passage of time in words rather than in a number, so a long
-   * wait feels attended to rather than stuck.
+   * Wording only: none of these correspond to a real step the server reports.
+   * What they honestly do is mark the passage of time in words, so a long wait
+   * feels attended to rather than stuck.
    *
-   * Each "at" is a fraction of the expected duration.
+   * Each "at" is a fraction of the expected duration. Nothing claims to be
+   * nearly finished, because nothing knows that; the last stage instead says
+   * plainly that this one is running long, which is when a customer is most
+   * likely to give up.
    */
   var PROGRESS_STAGES = [
     { at: 0.00, text: "Preparing your photo" },
     { at: 0.12, text: "Creating your artwork" },
     { at: 0.55, text: "Adding the finishing touches" },
-    { at: 0.85, text: "Almost ready" },
+    { at: 1.30, text: "Still working, this one is taking a little longer" },
   ];
-
-  var progressTimer = null;
-
-  /**
-   * Move the bar to a fraction, and say which stage that is.
-   *
-   * Capped below 100 while running. A bar that reaches the end and then waits
-   * is worse than one that never gets there: it says the work is done when it
-   * is not, and the customer starts wondering what is broken.
-   */
-  function setProgress(fraction) {
-    var pct = Math.max(0, Math.min(0.97, fraction)) * 100;
-
-    if (ui.progressFill) ui.progressFill.style.width = pct.toFixed(1) + "%";
-
-    if (ui.progressTrack) {
-      ui.progressTrack.setAttribute("aria-valuenow", String(Math.round(pct)));
-    }
-
-    if (!ui.progressStage) return;
-
-    var stage = PROGRESS_STAGES[0];
-
-    for (var i = 0; i < PROGRESS_STAGES.length; i += 1) {
-      if (fraction >= PROGRESS_STAGES[i].at) stage = PROGRESS_STAGES[i];
-    }
-
-    if (ui.progressStage.textContent !== stage.text) {
-      ui.progressStage.textContent = stage.text;
-    }
-  }
-
-  /**
-   * Start the progress display for one generation.
-   *
-   * The curve eases towards the expected duration and then keeps creeping,
-   * slowly, without ever arriving. That matters because the estimate is only an
-   * estimate: the same model measured 16s one hour and 60s the next, and a bar
-   * that stalls dead at the estimate looks broken exactly when the wait is
-   * already longer than promised.
-   */
-  function startProgress() {
-    if (!ui.progress) return;
-
-    var startedAt = Date.now();
-    var expected = Math.max(4000, Number(DATA.expectedGenerationMs) || 20000);
-
-    ui.progress.hidden = false;
-    setProgress(0);
-
-    if (ui.progressTime) ui.progressTime.textContent = "";
-
-    window.clearInterval(progressTimer);
-
-    progressTimer = window.setInterval(function () {
-      var elapsed = Date.now() - startedAt;
-      var ratio = elapsed / expected;
-
-      // Approaches 1 without reaching it, then continues to inch forward.
-      var fraction = 1 - Math.exp(-1.6 * ratio);
-
-      setProgress(fraction);
-
-      if (ui.progressTime) {
-        ui.progressTime.textContent = Math.round(elapsed / 1000) + "s";
-      }
-    }, 250);
-  }
-
-  /** Finish the bar honestly, then clear it. */
-  function stopProgress(succeeded) {
-    window.clearInterval(progressTimer);
-    progressTimer = null;
-
-    if (!ui.progress) return;
-
-    if (succeeded && ui.progressFill) {
-      // Only now does it reach the end, because only now is it true.
-      ui.progressFill.style.width = "100%";
-
-      if (ui.progressTrack) ui.progressTrack.setAttribute("aria-valuenow", "100");
-      if (ui.progressStage) ui.progressStage.textContent = "Your artwork is ready";
-    }
-
-    var hold = succeeded ? 600 : 0;
-
-    window.setTimeout(function () {
-      ui.progress.hidden = true;
-
-      if (ui.progressFill) ui.progressFill.style.width = "0%";
-      if (ui.progressTime) ui.progressTime.textContent = "";
-      if (ui.progressStage) ui.progressStage.textContent = PROGRESS_STAGES[0].text;
-    }, hold);
-  }
 
   var PREVIEW_PROGRESS_STAGES = [
     { at: 0.00, text: "Preparing preview" },
-    { at: 0.15, text: "Generating 3D mockup" },
+    { at: 0.15, text: "Building your product preview" },
     { at: 0.60, text: "Finishing details" },
-    { at: 0.85, text: "Almost ready" },
+    { at: 1.30, text: "Still working, this one is taking a little longer" },
   ];
 
-  var previewProgressTimer = null;
+  /** "45s" under a minute, "1m 05s" after it. */
+  function formatElapsed(ms) {
+    var seconds = Math.round(ms / 1000);
+    if (seconds < 60) return seconds + "s";
 
-  function setPreviewProgress(fraction) {
-    var pct = Math.max(0, Math.min(0.97, fraction)) * 100;
-
-    if (ui.previewProgressFill) ui.previewProgressFill.style.width = pct.toFixed(1) + "%";
-
-    if (ui.previewProgressTrack) {
-      ui.previewProgressTrack.setAttribute("aria-valuenow", String(Math.round(pct)));
-    }
-
-    if (!ui.previewProgressStage) return;
-
-    var stage = PREVIEW_PROGRESS_STAGES[0];
-
-    for (var i = 0; i < PREVIEW_PROGRESS_STAGES.length; i += 1) {
-      if (fraction >= PREVIEW_PROGRESS_STAGES[i].at) stage = PREVIEW_PROGRESS_STAGES[i];
-    }
-
-    if (ui.previewProgressStage.textContent !== stage.text) {
-      ui.previewProgressStage.textContent = stage.text;
-    }
+    var rest = seconds % 60;
+    return Math.floor(seconds / 60) + "m " + (rest < 10 ? "0" : "") + rest + "s";
   }
 
-  function startPreviewProgress() {
-    if (!ui.previewProgress) return;
+  /**
+   * One waiting display: a spinning dial, a stage in words and a running clock.
+   *
+   * There is deliberately no bar and no percentage. The wait runs anywhere from
+   * 30 seconds to three minutes and nothing reports how far along it is, so any
+   * bar is a guess: it either fills early and then sits at the end looking
+   * frozen, or it is paced so cautiously it barely moves. The dial says only
+   * that work is happening, and the clock proves the page has not hung.
+   *
+   * prefix names the elements on ui: ui[prefix], ui[prefix + "Stage"] and
+   * ui[prefix + "Time"]. expectedMs is read at each start, and only decides
+   * when the wording changes.
+   */
+  function makeProgress(prefix, stages, expectedMs, doneText) {
+    var timer = null;
+    var hideTimer = null;
 
-    var startedAt = Date.now();
-    // Gelato's render is what the bar waits for.
-    var expected = 8000;
+    function setStage(ratio) {
+      var node = ui[prefix + "Stage"];
+      if (!node) return;
 
-    ui.previewProgress.hidden = false;
-    setPreviewProgress(0);
+      var stage = stages[0];
 
-    if (ui.previewProgressTime) ui.previewProgressTime.textContent = "";
-
-    window.clearInterval(previewProgressTimer);
-
-    previewProgressTimer = window.setInterval(function () {
-      var elapsed = Date.now() - startedAt;
-      var ratio = elapsed / expected;
-
-      var fraction = 1 - Math.exp(-1.6 * ratio);
-
-      setPreviewProgress(fraction);
-
-      if (ui.previewProgressTime) {
-        ui.previewProgressTime.textContent = Math.round(elapsed / 1000) + "s";
+      for (var i = 0; i < stages.length; i += 1) {
+        if (ratio >= stages[i].at) stage = stages[i];
       }
-    }, 250);
-  }
 
-  function stopPreviewProgress(succeeded) {
-    window.clearInterval(previewProgressTimer);
-    previewProgressTimer = null;
-
-    if (!ui.previewProgress) return;
-
-    if (succeeded && ui.previewProgressFill) {
-      ui.previewProgressFill.style.width = "100%";
-
-      if (ui.previewProgressTrack) ui.previewProgressTrack.setAttribute("aria-valuenow", "100");
-      if (ui.previewProgressStage) ui.previewProgressStage.textContent = "Your preview is ready";
+      if (node.textContent !== stage.text) node.textContent = stage.text;
     }
 
-    var hold = succeeded ? 600 : 0;
+    function start() {
+      var box = ui[prefix];
+      if (!box) return;
 
-    window.setTimeout(function () {
-      ui.previewProgress.hidden = true;
+      var time = ui[prefix + "Time"];
+      var startedAt = Date.now();
+      var expected = Math.max(4000, Number(expectedMs()) || 20000);
 
-      if (ui.previewProgressFill) ui.previewProgressFill.style.width = "0%";
-      if (ui.previewProgressTime) ui.previewProgressTime.textContent = "";
-      if (ui.previewProgressStage) ui.previewProgressStage.textContent = PREVIEW_PROGRESS_STAGES[0].text;
-    }, hold);
+      // A display still fading out from the last run must not hide this one.
+      window.clearTimeout(hideTimer);
+      window.clearInterval(timer);
+
+      box.classList.remove("is-done");
+      box.hidden = false;
+      setStage(0);
+
+      if (time) time.textContent = "";
+
+      timer = window.setInterval(function () {
+        var elapsed = Date.now() - startedAt;
+
+        setStage(elapsed / expected);
+
+        if (time) time.textContent = formatElapsed(elapsed);
+      }, 250);
+    }
+
+    /** Say it is ready, briefly, when it is; otherwise just clear. */
+    function stop(succeeded) {
+      window.clearInterval(timer);
+      timer = null;
+
+      var box = ui[prefix];
+      if (!box) return;
+
+      var node = ui[prefix + "Stage"];
+      var time = ui[prefix + "Time"];
+
+      if (succeeded) {
+        box.classList.add("is-done");
+        if (node) node.textContent = doneText;
+      }
+
+      window.clearTimeout(hideTimer);
+
+      hideTimer = window.setTimeout(function () {
+        box.hidden = true;
+        box.classList.remove("is-done");
+
+        if (time) time.textContent = "";
+        if (node) node.textContent = stages[0].text;
+      }, succeeded ? 600 : 0);
+    }
+
+    return { start: start, stop: stop };
   }
+
+  var generationProgress = makeProgress(
+    "progress",
+    PROGRESS_STAGES,
+    function () { return DATA.expectedGenerationMs; },
+    "Your artwork is ready"
+  );
+
+  // The print partner's render is what this waits for. A warm one is back in
+  // seconds and a cold one takes two minutes or more, so the figure only
+  // decides when the wording moves on.
+  var previewProgress = makeProgress(
+    "previewProgress",
+    PREVIEW_PROGRESS_STAGES,
+    function () { return 60000; },
+    "Your preview is ready"
+  );
+
+  function startProgress() { generationProgress.start(); }
+  function stopProgress(succeeded) { generationProgress.stop(succeeded); }
+  function startPreviewProgress() { previewProgress.start(); }
+  function stopPreviewProgress(succeeded) { previewProgress.stop(succeeded); }
 
   function setBusy(button, busy, label) {
     if (!button) return;
@@ -3546,32 +3510,32 @@ export function renderCustomizePage({
                 id="mtcp-generate" disabled hidden>Generate</button>
 
         ${/*
-          Progress while the artwork is drawn.
+          Shown while the artwork is drawn.
 
-          A spinning circle is fine for two seconds and wrong for fifty: it
-          conveys "busy" but never "getting somewhere", so a long wait reads as
-          a frozen page and the customer reloads it — losing the generation
-          they already paid for in time.
+          A spinning dial rather than a bar: the wait runs from 30 seconds to
+          three minutes and nothing reports how far along it is, so a bar could
+          only guess, and a guessed bar that fills and then sits there is what
+          makes a customer think the page has frozen and leave.
 
-          Deliberately plain. No pulsing orb, no shifting gradient, nothing that
-          announces a machine is thinking. A bar that fills and a line of
-          ordinary words, which is what any considered shop shows while it
-          works.
+          A dial alone would not carry a three-minute wait either, so it never
+          appears alone. Beside it are a stage in words, a clock that visibly
+          counts, and a line saying up front how long this can take.
 
-          aria-live is polite so a screen reader hears each stage once, and the
-          bar carries real progressbar semantics rather than being decoration.
+          The dial is decoration to a screen reader; the words are the status.
+          aria-live is polite so each stage is heard once, and the clock sits
+          outside it so it is not read out every second.
         */ ""}
         <div class="mtcp__progress" id="mtcp-progress" hidden>
-          <div class="mtcp__progress-track"
-               role="progressbar"
-               aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"
-               id="mtcp-progress-track">
-            <div class="mtcp__progress-fill" id="mtcp-progress-fill"></div>
+          <span class="mtcp__progress-dial" aria-hidden="true"></span>
+          <div class="mtcp__progress-body">
+            <p class="mtcp__progress-text">
+              <span id="mtcp-progress-stage" role="status" aria-live="polite">Preparing your photo</span>
+              <span class="mtcp__progress-time" id="mtcp-progress-time" aria-hidden="true"></span>
+            </p>
+            <p class="mtcp__progress-hint">
+              This can take from 30 seconds up to 3 minutes. Please keep this page open.
+            </p>
           </div>
-          <p class="mtcp__progress-text" aria-live="polite">
-            <span id="mtcp-progress-stage">Preparing your photo</span>
-            <span class="mtcp__progress-time" id="mtcp-progress-time"></span>
-          </p>
         </div>
 
         <p class="mtcp__help">
@@ -3601,16 +3565,16 @@ export function renderCustomizePage({
                 id="mtcp-preview" disabled hidden>Preview on Product</button>
 
         <div class="mtcp__progress" id="mtcp-preview-progress" hidden>
-          <div class="mtcp__progress-track"
-               role="progressbar"
-               aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"
-               id="mtcp-preview-progress-track">
-            <div class="mtcp__progress-fill" id="mtcp-preview-progress-fill"></div>
+          <span class="mtcp__progress-dial" aria-hidden="true"></span>
+          <div class="mtcp__progress-body">
+            <p class="mtcp__progress-text">
+              <span id="mtcp-preview-progress-stage" role="status" aria-live="polite">Preparing preview</span>
+              <span class="mtcp__progress-time" id="mtcp-preview-progress-time" aria-hidden="true"></span>
+            </p>
+            <p class="mtcp__progress-hint">
+              This can take from 30 seconds up to 3 minutes. Please keep this page open.
+            </p>
           </div>
-          <p class="mtcp__progress-text" aria-live="polite">
-            <span id="mtcp-preview-progress-stage">Preparing preview</span>
-            <span class="mtcp__progress-time" id="mtcp-preview-progress-time"></span>
-          </p>
         </div>
 
         <p class="mtcp__help" id="mtcp-mockup-note" hidden></p>
