@@ -150,10 +150,21 @@ function isGenericArtworkLabel(label) {
  * The layer's title. An image layer still carrying the generic artwork label
  * takes its Gelato name instead ("Background", "Image (left)"), so layers saved
  * before this rule read correctly without being re-seeded. A label the merchant
- * typed is kept as it is.
+ * typed for an image layer is kept as it is.
+ *
+ * A text field is always titled by its Gelato name. The title is what a
+ * customer types under and the name is what the value travels under, so the
+ * two must not be able to disagree: seven live mugs had "Name (bottom)" titled
+ * "Name (Top)" and the top one titled "Name (Bottom)", and printed the two
+ * names in each other's place. Only a name Gelato generated ("Copy of Text 4")
+ * says nothing, and there the saved title still stands.
  */
 function layerLabel(raw, type) {
   const label = toTrimmedString(raw?.label);
+
+  if (type === LAYER_TYPES.TEXT) {
+    return gelatoFieldLabel(raw?.name) || label;
+  }
 
   if (type === LAYER_TYPES.IMAGE && (!label || isGenericArtworkLabel(label))) {
     return gelatoFieldLabel(raw?.name) || label;
