@@ -460,6 +460,61 @@ test("text typed under a field's OLD name still reaches Gelato after the templat
   ]);
 });
 
+test("two renamed fields with the same default wording are told apart by their titles", () => {
+  // Both areas ship saying "Name", so wording cannot separate them, and
+  // Gelato lists the bottom one first. Matching by wording alone handed the
+  // first value typed to the first area: the top name printed at the bottom.
+  const variant = {
+    textPlaceholders: [
+      { name: "Name (bottom)", text: "Name" },
+      { name: "Name (Top)", text: "Name" },
+    ],
+  };
+  const mapping = {
+    layers: [
+      { type: "text", name: "Text 4", label: "Name (Top)", text: { content: "Name" } },
+      { type: "text", name: "Copy of Text 4", label: "Name (Bottom)", text: { content: "Name" } },
+    ],
+  };
+
+  const sent = buildTextPlaceholders(variant, mapping, {
+    "Text 4": "Miltt",
+    "Copy of Text 4": "Bran",
+  });
+
+  assert.deepEqual(sent, [
+    { name: "Name (bottom)", text: "Bran" },
+    { name: "Name (Top)", text: "Miltt" },
+  ]);
+});
+
+test("a title match for one field is not taken by another field's wording match", () => {
+  // "Year" has no titled counterpart and falls back to wording. It must not
+  // walk off with the value the title has already given to "Name".
+  const variant = {
+    textPlaceholders: [
+      { name: "Year", text: "2026" },
+      { name: "Name", text: "2026" },
+    ],
+  };
+  const mapping = {
+    layers: [
+      { type: "text", name: "Text 1", label: "Name", text: { content: "2026" } },
+      { type: "text", name: "Text 2", label: "Text 2", text: { content: "2026" } },
+    ],
+  };
+
+  const sent = buildTextPlaceholders(variant, mapping, {
+    "Text 1": "Bran",
+    "Text 2": "1999",
+  });
+
+  assert.deepEqual(sent, [
+    { name: "Year", text: "1999" },
+    { name: "Name", text: "Bran" },
+  ]);
+});
+
 test("an untouched multi-line default is left to Gelato, not flattened", () => {
   const variant = {
     textPlaceholders: [{ name: "Top text", text: "Effortless grace,\nunforgettable presence" }],

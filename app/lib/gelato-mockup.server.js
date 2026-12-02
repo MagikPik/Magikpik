@@ -31,7 +31,7 @@
 import { createHash } from "node:crypto";
 import { getGelatoConfig } from "./env.server.js";
 import { storeAsset } from "./storage.server.js";
-import { isFixedGelatoName } from "./layers.js";
+import { gelatoFieldLabel, isFixedGelatoName } from "./layers.js";
 import { asArray, firstString, toTrimmedString } from "./normalize.js";
 
 const GELATO_ECOMMERCE_API = "https://ecommerce.gelatoapis.com/v1";
@@ -257,7 +257,9 @@ function sameWording(a, b) {
  * names. Gelato has no area by those names, so every value was dropped and the
  * mockup printed the template's defaults whatever the customer typed.
  *
- * The rename keeps each area's default wording, which is also on the saved
+ * An old name is matched to its new one first through the title the customer
+ * saw above the input, when that title is the area's new name. Failing that,
+ * the rename keeps each area's default wording, which is also on the saved
  * design, so an old name is matched to its new one through that wording. Each
  * old name is used at most once, and only names the template no longer has are
  * considered, so a design that is in step with its template is unaffected.
@@ -282,9 +284,59 @@ function staleTextResolver(mapping, values, liveNames) {
     }
   }
 
+  // Old name -> the title the customer saw above its input.
+  const savedLabel = new Map();
+
+  for (const layer of asArray(mapping?.layers)) {
+    const name = toTrimmedString(layer?.name);
+
+    if (layer?.type === "text" && name && toTrimmedString(layer?.label)) {
+      savedLabel.set(name, layer.label);
+    }
+  }
+
+  for (const placeholder of asArray(mapping?.gelatoTextPlaceholders)) {
+    const name = toTrimmedString(placeholder?.name);
+
+    if (name && !savedLabel.has(name) && toTrimmedString(placeholder?.label)) {
+      savedLabel.set(name, placeholder.label);
+    }
+  }
+
   const used = new Set();
 
+  // The title outranks the wording.
+  //
+  // Two areas often ship with the same default wording ("Name" and "Name"),
+  // and then wording cannot tell them apart: the first area simply took the
+  // first value, and a mug printed the top name at the bottom. The title is
+  // what the customer read when they typed, so an old field titled
+  // "Name (Top)" belongs to the area now called "Name (Top)", whatever either
+  // of them says by default.
+  //
+  // Settled for every area before any wording match, so a wording match for
+  // one area can never take the value a title has claimed for another.
+  const byLabel = new Map();
+
+  for (const liveName of liveNames) {
+    const wantedLabel = squashWording(gelatoFieldLabel(liveName) || liveName);
+
+    for (const oldName of Object.keys(values)) {
+      const name = toTrimmedString(oldName);
+
+      if (live.has(name) || used.has(name)) continue;
+      if (!toTrimmedString(values[oldName])) continue;
+      if (squashWording(savedLabel.get(name)) !== wantedLabel) continue;
+
+      used.add(name);
+      byLabel.set(liveName, toTrimmedString(values[oldName]));
+      break;
+    }
+  }
+
   return (liveName, liveWording) => {
+    if (byLabel.has(liveName)) return byLabel.get(liveName);
+
     const wanted = squashWording(liveWording);
 
     if (!wanted) return "";
