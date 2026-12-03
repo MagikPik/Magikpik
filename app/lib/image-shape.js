@@ -118,6 +118,11 @@ export const MEASURED_LONG_EDGE = { "1K": 1162, "2K": 2528, "4K": 4648 };
  *   gemini-3-pro-image       2K -> 3168 x 1344 in 65.0s   honoured
  *   gemini-3.1-flash-image   2K -> 3168 x 1344 in 30.9s   honoured
  *   gemini-2.5-flash-image   2K ->  896 x 1152            IGNORED
+ *   gemini-nano-banana-2.1   2K -> 3168 x 1344 in 24.1s   honoured
+ *
+ * A model added by "Refresh models from Google" is NOT here until someone
+ * measures it, so it runs at its default size. The admin dropdown says so
+ * beside the model's name rather than letting the setting appear to work.
  *
  * The 3.1 flash model was missing from this list at first, which meant a
  * design configured to use it silently received 1584 x 672 — below the
@@ -127,7 +132,11 @@ export const MEASURED_LONG_EDGE = { "1K": 1162, "2K": 2528, "4K": 4648 };
  * gemini-3.1-pro is NOT here and cannot be: it has no image variant. Asked for
  * an image it returns HTTP 200 with finishReason NO_IMAGE and empty content.
  */
-const SIZE_AWARE_MODELS = ["gemini-3-pro-image", "gemini-3.1-flash-image"];
+const SIZE_AWARE_MODELS = [
+  "gemini-3-pro-image",
+  "gemini-3.1-flash-image",
+  "gemini-nano-banana-2.1",
+];
 
 export function modelHonoursImageSize(model) {
   return SIZE_AWARE_MODELS.includes(toTrimmedString(model));

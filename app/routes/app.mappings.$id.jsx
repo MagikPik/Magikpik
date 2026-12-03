@@ -17,7 +17,14 @@ import {
   FormLayout,
 } from "@shopify/polaris";
 import { ImageIcon } from "@shopify/polaris-icons";
-import { Form, redirect, useActionData, useLoaderData, useNavigation } from "react-router";
+import {
+  Form,
+  redirect,
+  useActionData,
+  useFetcher,
+  useLoaderData,
+  useNavigation,
+} from "react-router";
 
 import { authenticate } from "../shopify.server";
 import { getMappingById, saveMapping } from "../lib/mappings.server";
@@ -173,6 +180,19 @@ export async function action({ request, params }) {
   }
 
   return redirect("/app/mappings");
+}
+
+/** What the merchant is told after pressing "Refresh models from Google". */
+function modelRefreshMessage(result) {
+  if (!result?.ok) {
+    return result?.error || "The model list could not be loaded from Google.";
+  }
+
+  const added = asArray(result.added);
+
+  if (added.length === 0) return "No new models — the list is up to date.";
+
+  return `Added ${added.map((model) => model.name).join(", ")}.`;
 }
 
 /** Build the initial form state from a saved mapping or an empty mapping. */
@@ -527,6 +547,13 @@ export default function MappingForm() {
 
   const actionData = useActionData();
   const navigation = useNavigation();
+
+  // Asks Google for its current image models and adds any this shop lacks. A
+  // fetcher, not the page's own form: it must not save or leave the design, and
+  // it re-runs the loader when it finishes, which refills the dropdown while
+  // leaving every unsaved field as the merchant left it.
+  const modelRefresh = useFetcher();
+  const modelRefreshBusy = modelRefresh.state !== "idle";
 
   const [values, setValues] = useState(() => initialFormState(mapping));
   const [shopifyVariants, setShopifyVariants] = useState([]);
@@ -1480,6 +1507,29 @@ export default function MappingForm() {
                     onChange={(value) => setValue("aiModelId", value)}
                     helpText="Chosen per design. Leave on the default to follow the app-wide model."
                   />
+
+                  <InlineStack gap="300" blockAlign="center">
+                    <Button
+                      loading={modelRefreshBusy}
+                      onClick={() =>
+                        modelRefresh.submit(
+                          {},
+                          { method: "post", action: "/app/api/models-refresh" },
+                        )
+                      }
+                    >
+                      Refresh models from Google
+                    </Button>
+
+                    {!modelRefreshBusy && modelRefresh.data ? (
+                      <Text
+                        as="span"
+                        tone={modelRefresh.data.ok ? "subdued" : "critical"}
+                      >
+                        {modelRefreshMessage(modelRefresh.data)}
+                      </Text>
+                    ) : null}
+                  </InlineStack>
 
                   <Select
                     label="Output resolution"

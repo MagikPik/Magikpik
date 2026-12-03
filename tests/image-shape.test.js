@@ -70,7 +70,12 @@ test("a print area gives the shape it prints at", () => {
 test("imageSize is sent only to the models that honour it", () => {
   // Measured, not inferred from the name. 3.1-flash was missing from the list
   // at first, so a design using it silently got 1584 x 672 and was upscaled.
-  for (const model of ["gemini-3-pro-image", "gemini-3.1-flash-image"]) {
+  // Nano Banana 2.1 measured the same way: 2K at 21:9 returned 3168 x 1344.
+  for (const model of [
+    "gemini-3-pro-image",
+    "gemini-3.1-flash-image",
+    "gemini-nano-banana-2.1",
+  ]) {
     assert.equal(
       buildImageConfig({ imageSize: "2K", model }).imageSize,
       "2K",
