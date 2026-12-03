@@ -65,6 +65,7 @@ export const GENERATION_ERRORS = {
  *   gemini-2.5-flash-image   38 runs, average 16.1s, slowest 35.5s
  *   gemini-3-pro-image       34.6-49.1s one morning, 60.7-81.0s that evening,
  *                            69.5s through the app on the current settings
+ *   gemini-nano-banana-2.1   one run at 21:9 and 2K, 24.1s
  *
  * The Pro figure sits inside its observed range rather than at either end. Too
  * low and the bar reaches its slow creep while most of the wait remains, which
@@ -77,6 +78,7 @@ export const EXPECTED_GENERATION_MS = {
   "gemini-2.5-flash-image": 18000,
   "gemini-3.1-flash-image": 20000,
   "gemini-3-pro-image": 65000,
+  "gemini-nano-banana-2.1": 24000,
 };
 
 export const DEFAULT_EXPECTED_GENERATION_MS = 25000;

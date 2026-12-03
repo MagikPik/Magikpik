@@ -7,8 +7,30 @@
 import prisma from "../db.server.js";
 import { asArray, toTrimmedString } from "./normalize.js";
 import { RESOLUTION_OPTIONS } from "./generation-config.js";
+import { modelHonoursImageSize } from "./image-shape.js";
 
 export { RESOLUTION_OPTIONS };
+
+/**
+ * How a model reads in the dropdown.
+ *
+ * Both notes describe something that would otherwise be invisible. A model
+ * with no rate shows its cost as "not configured"; a model the app does not
+ * send `imageSize` to returns its default size whatever "Output resolution"
+ * says. The second matters most for a model that has just been added from
+ * Google's list, which nobody has measured yet.
+ */
+function modelOptionLabel(model) {
+  const notes = [];
+
+  if (!model.pricePerImage) notes.push("no rate set");
+
+  if (!modelHonoursImageSize(model.modelKey)) {
+    notes.push("output resolution not applied");
+  }
+
+  return [`${model.name} (${model.modelKey})`, ...notes].join(" — ");
+}
 
 /**
  * Prompts and AI models this shop can pick from, as Polaris `Select` options.
@@ -57,9 +79,7 @@ export async function listGenerationOptions(shop) {
       { label: "— Use the default model —", value: "" },
       ...asArray(models).map((model) => ({
         value: model.id,
-        label: model.pricePerImage
-          ? `${model.name} (${model.modelKey})`
-          : `${model.name} (${model.modelKey}) — no rate set`,
+        label: modelOptionLabel(model),
       })),
     ],
     resolutionOptions: RESOLUTION_OPTIONS,
