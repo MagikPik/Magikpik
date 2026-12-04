@@ -2621,24 +2621,29 @@ const SCRIPT = `
     // Gelato renders asynchronously, often for longer than the app proxy will
     // hold a request open. The server keeps the render running and answers
     // "pending"; asking again with the same body collects the same render.
-    function pollLiveRender() {
+    // With acceptStandIn, the wrapped stand-in views end the wait too.
+    function pollLiveRender(acceptStandIn) {
       return post(true).catch(stillWorking).then(function (payload) {
-        if (payload && payload.ok && payload.pending) {
+        if (payload && payload.ok && payload.pending && !(acceptStandIn && payload.mockup)) {
           if (Date.now() > pollDeadline || token !== state.mockupToken) {
             return { ok: false, error: "The preview is taking too long. Please try again." };
           }
           return new Promise(function (resolve) {
             window.setTimeout(resolve, 3000);
-          }).then(function () { return pollLiveRender(); });
+          }).then(function () { return pollLiveRender(acceptStandIn); });
         }
         return payload;
       });
     }
 
-    /** Put Gelato's mockups in the slider on the left. Resolves once shown. */
-    function showMockups(payload) {
+    /** Put a set of mockups in the slider on the left. Resolves once shown. */
+    function showMockups(payload, live) {
       var urls = (payload.mockups || []).map(function (item) { return item.url; });
       if (urls.length === 0) urls = [payload.mockup];
+
+      // The live render replaces the wrapped stand-ins rather than joining
+      // them: kept, every angle appeared twice in the thumbnails, half of them
+      // approximations on Gelato's stock photos.
 
       return new Promise(function (resolve) {
         var resolved = false;
@@ -2650,7 +2655,8 @@ const SCRIPT = `
           state.mockup = {
             url: urls[0],
             key: payload.mockupKey,
-            views: urls
+            views: urls,
+            approximate: !live
           };
 
           stopRotating();
@@ -2664,9 +2670,11 @@ const SCRIPT = `
           enableControls(false);
 
           if (ui.mockupNote) {
-            ui.mockupNote.textContent =
-              "This is the actual product preview from our print partner. " +
-              "It is exactly what will be printed.";
+            ui.mockupNote.textContent = live
+              ? "This is the actual product preview from our print partner. " +
+                "It is exactly what will be printed."
+              : "A preview of your design on the product. " +
+                "Our print partner's own render will appear here when it is ready.";
             show(ui.mockupNote);
           }
           // A saved design no longer matches what is on screen.
@@ -2696,13 +2704,29 @@ const SCRIPT = `
       });
     }
 
+    /** Swap Gelato's live render in quietly, whenever it lands. */
+    function awaitLiveRender() {
+      pollLiveRender()
+        .then(function (payload) {
+          if (!payload || !payload.ok || !payload.mockup || payload.approximate) {
+            console.warn("[magiktoon] live render unavailable", payload && payload.error);
+            return;
+          }
+          if (!stillCurrent()) return;
+          showMockups(payload, true);
+        })
+        .catch(function (error) {
+          console.warn("[magiktoon] live render polling failed", error);
+        });
+    }
+
     post(false)
       .catch(stillWorking)
       .then(function (payload) {
-        // Gelato's render is still running, or the click went unanswered: keep
-        // polling until it arrives.
-        if (payload && payload.ok && payload.pending) {
-          return pollLiveRender();
+        // No preview yet (no wrapped views for this product, or the click went
+        // unanswered): poll until the stand-ins or the live render arrive.
+        if (payload && payload.ok && payload.pending && !payload.mockup) {
+          return pollLiveRender(true);
         }
         return payload;
       })
@@ -2721,7 +2745,7 @@ const SCRIPT = `
           return;
         }
 
-        return showMockups(payload).then(function (shown) {
+        return showMockups(payload, !payload.approximate).then(function (shown) {
           if (!shown) {
             setError(
               "Your preview was created but the image didn't load. " +
@@ -2733,6 +2757,8 @@ const SCRIPT = `
           previewSucceeded = true;
           setSuccess("Your product preview is ready.");
           stopPreviewProgress(true);
+
+          if (payload.approximate && payload.pending) awaitLiveRender();
         });
       })
       .catch(function (error) {
@@ -3533,7 +3559,7 @@ export function renderCustomizePage({
               <span class="mtcp__progress-time" id="mtcp-progress-time" aria-hidden="true"></span>
             </p>
             <p class="mtcp__progress-hint">
-              This can take from 30 seconds up to 3 minutes. Please keep this page open.
+              This generally takes around 30 seconds to 60 seconds. Please keep this page open.
             </p>
           </div>
         </div>
@@ -3572,7 +3598,7 @@ export function renderCustomizePage({
               <span class="mtcp__progress-time" id="mtcp-preview-progress-time" aria-hidden="true"></span>
             </p>
             <p class="mtcp__progress-hint">
-              This can take from 30 seconds up to 3 minutes. Please keep this page open.
+              This generally takes around 30 seconds to 60 seconds. Please keep this page open.
             </p>
           </div>
         </div>

@@ -38,9 +38,16 @@ import {
 import { fixedImageLayers } from "./layers.js";
 import { readAsset, storeAsset } from "./storage.server.js";
 import { markPreviewCorner, watermarkArtworkDataUrl } from "./watermark.server.js";
-import { getCustomization, saveCustomization, storeImage } from "./customizations.server.js";
+import {
+  getCustomization,
+  promoteApprovedMockup,
+  saveCustomization,
+  storeImage,
+} from "./customizations.server.js";
+import { createStandInRegistry } from "./mockup-stand-ins.js";
 import { generateArtwork } from "./generation.server.js";
 import { renderGelatoMockup } from "./gelato-mockup.server.js";
+import { renderMugWrapPreviews } from "./mug-wrap-preview.server.js";
 import {
   FULFILMENT_TTL_MS,
   buildSignedAssetUrl,
@@ -247,7 +254,9 @@ export async function storefrontCustomizationAction({ request }) {
     // artwork (FR-05 / NFR-06).
     generationCount: body?.generations,
     // The Gelato mockup they approved, when they previewed on the product.
-    mockupKey: body?.mockupKey,
+    // A page still showing the temporary mockup sends that one's key; if the
+    // real render has landed since, the real one is what gets saved.
+    mockupKey: mockupStandIns.resolve(toTrimmedString(body?.mockupKey)),
     requestUrl: request.url,
   });
 
@@ -513,9 +522,47 @@ export function resolveStorefrontAppBaseUrl(request) {
 
 // Cache of active and completed mockup render jobs to prevent Shopify App Proxy timeouts
 const mockupJobs = new Map();
+// Which temporary mockups are waiting on which render (see mockup-stand-ins).
+const mockupStandIns = createStandInRegistry();
+
+/**
+ * The real mockup takes the place of the temporary ones in saved designs.
+ * Never allowed to fail a render that has otherwise succeeded.
+ */
+async function promoteStandIns(shop, standInKeys, realKey, requestUrl) {
+  try {
+    const count = await promoteApprovedMockup({
+      shop,
+      fromKeys: standInKeys,
+      toKey: realKey,
+      requestUrl,
+    });
+
+    if (count > 0) {
+      console.log(`[MOCKUP-ACTION] 🔁 Replaced the temporary mockup in ${count} saved design(s)`);
+    }
+  } catch (error) {
+    console.error("[MOCKUP-ACTION] temporary mockup not replaced:", error?.message);
+  }
+}
 const MOCKUP_JOB_TTL_MS = 15 * 60 * 1000;
 const MAX_SYNCHRONOUS_WAIT_MS = 25000;
 
+/**
+ * How long the first click waits for the wrapped stand-in previews.
+ *
+ * Shopify gives an app proxy request about 60 seconds before it answers the
+ * customer with its own 504, and that budget covers everything below. The
+ * wrap render is not cheap: it loads every template view, reads the artwork,
+ * composites each view with sharp and stores the results — about nineteen
+ * round-trips to object storage once assets stopped living on local disk.
+ * Awaiting it without a bound spent the whole budget and returned nothing,
+ * which the storefront reports as "the preview could not be created".
+ *
+ * Bounded, a slow render simply misses this response: the work carries on in
+ * the background and the browser's next poll picks it up.
+ */
+const WRAP_PREVIEW_WAIT_MS = 12000;
 
 /**
  * POST → render a Gelato mockup of the generated artwork (Milestone 5).
@@ -663,6 +710,7 @@ export async function storefrontMockupAction({ request }) {
     const jobEntry = {
       status: "RUNNING",
       startedAt: Date.now(),
+      standIns: mockupStandIns.open(),
     };
 
     jobEntry.promise = (async () => {
@@ -680,7 +728,8 @@ export async function storefrontMockupAction({ request }) {
           timeoutMs: 300000,
         }, { store: storeMarkedPreview });
 
-        // This job is only ever Gelato's own render.
+        // This job is only ever Gelato's own render; the wrapped stand-ins are
+        // served separately and never presented as the live result.
         if (!result.ok || !asArray(result.mockups).length) {
           console.warn(`[MOCKUP-ACTION] ⚠️ Gelato render did not complete: ${result.code || ""} ${result.error || "no mockups"}`);
           jobEntry.status = "ERROR";
@@ -699,6 +748,14 @@ export async function storefrontMockupAction({ request }) {
           key: item.key,
           isPrimary: Boolean(item.isPrimary),
         }));
+
+        // Designs already saved with a temporary mockup now show this one.
+        await promoteStandIns(
+          auth.shop,
+          mockupStandIns.complete(jobEntry.standIns, result.key),
+          result.key,
+          request.url,
+        );
 
         jobEntry.status = "SUCCESS";
         jobEntry.completedAt = Date.now();
@@ -730,13 +787,73 @@ export async function storefrontMockupAction({ request }) {
 
     setTimeout(() => {
       mockupJobs.delete(jobKey);
+      mockupStandIns.forget(jobEntry.standIns);
     }, MOCKUP_JOB_TTL_MS).unref?.();
 
     job = jobEntry;
   }
 
-  // Only Gelato's own render is ever shown to the customer. The browser keeps
-  // polling this endpoint until that render is ready.
+  // The click itself (not a follow-up poll) answers within seconds: the
+  // customer's design wrapped onto Gelato's own mockup photos, while the live
+  // Gelato render carries on in the background. The browser keeps polling and
+  // swaps the live render in when it lands.
+  if (job.status !== "SUCCESS") {
+    if (!job.previews) {
+      job.previews = renderMugWrapPreviews({
+        shop: auth.shop,
+        mapping,
+        artworkKey: log.outputAssetId,
+        textValues: body?.text,
+        variantId: previewVariantId,
+      }, { store: storeMarkedPreview }).catch((error) => {
+        console.warn("[MOCKUP-ACTION] wrap previews failed:", error?.message);
+        return [];
+      });
+
+      // Remembered against this render, so the real mockup can replace them in
+      // any design saved while they were on screen.
+      const tracked = job;
+
+      job.previews.then((items) => {
+        const keys = asArray(items).map((item) => item?.key);
+
+        mockupStandIns.track(tracked.standIns, keys);
+
+        // Drawn more slowly than Gelato rendered: the real one is already here.
+        if (tracked.standIns.realKey) {
+          promoteStandIns(auth.shop, keys, tracked.standIns.realKey, request.url);
+        }
+      });
+    }
+
+    // Bounded: see WRAP_PREVIEW_WAIT_MS. `job.previews` keeps running when the
+    // race is lost, so a render that is merely slow still reaches the next
+    // poll rather than being thrown away and started again.
+    const rendered = await Promise.race([
+      job.previews,
+      new Promise((resolve) => {
+        setTimeout(() => resolve(null), WRAP_PREVIEW_WAIT_MS).unref?.();
+      }),
+    ]);
+
+    const previews = asArray(rendered).map((item) => ({
+      url: buildSignedAssetUrl(item.key, { baseUrl: appBaseUrl }),
+      key: item.key,
+      approximate: true,
+    }));
+
+    if (previews.length > 0) {
+      return storefrontJson({
+        ok: true,
+        approximate: true,
+        pending: job.status === "RUNNING",
+        mockup: previews[0].url,
+        mockupKey: previews[0].key,
+        mockups: previews,
+      });
+    }
+  }
+
   const outcome = await Promise.race([
     job.promise,
     new Promise((resolve) => setTimeout(() => resolve({ pending: true }), 15000)),
@@ -1072,10 +1189,12 @@ export async function storefrontPreviewImageLoader({ request, params }) {
     return new Response("Not found", { status: 404 });
   }
 
+  // Kept short: a design saved with a temporary mockup is switched to the real
+  // one a minute or two later, and the cart should show that without a wait.
   return new Response(body, {
     headers: {
       "Content-Type": storedImageType(key),
-      "Cache-Control": `public, max-age=${IMAGE_CACHE_SECONDS}`,
+      "Cache-Control": `public, max-age=60`,
       "X-Content-Type-Options": "nosniff",
     },
   });

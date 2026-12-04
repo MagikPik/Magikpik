@@ -397,7 +397,7 @@ test("nothing on the page claims a percentage it cannot know", () => {
 test("the customer is told up front how long the wait can be", () => {
   const html = render();
 
-  assert.match(html, /up to 3 minutes\. Please keep this page open\./);
+  assert.match(html, /around 30 seconds to 60 seconds\. Please keep this page open\./);
 });
 
 test("the wait is narrated in words and in seconds", () => {
