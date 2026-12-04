@@ -46,6 +46,50 @@ test("the body is found where this view frames it", async () => {
   assert.ok(Math.abs(body.right - 0.74) < 0.02, `right ${body.right}`);
 });
 
+test("the print starts below the rim and stops above the base", async () => {
+  // The stand-in rim is drawn at 190 and the base at 790 of 1000. The image
+  // used to start 25 below the first thing that was not backdrop, which on a
+  // real mug is the far edge of the rim: inside the opening.
+  const body = await detectBody(await mugShot({ body: [0.28, 0.74] }), "right");
+
+  assert.ok(body.top > 0.19 + 0.03, `top ${body.top} is still inside the rim`);
+  assert.ok(body.top < 0.19 + 0.05, `top ${body.top} leaves a band of bare mug`);
+  assert.ok(body.bottom < 0.795, `bottom ${body.bottom} runs off the base`);
+});
+
+test("the artwork stays inside the mug: none of it above the rim", async () => {
+  const shots = [await mugShot({ handle: "right" }), await mugShot({ handle: "none", body: [0.3, 0.7] })];
+  const stored = [];
+
+  await renderMugWrapPreviews(
+    { shop: "s", mapping: { id: "inside" }, artworkKey: "art" },
+    {
+      loadImages: async () => ["https://gelato/0.jpg", "https://gelato/1.jpg"],
+      read: async () => ARTWORK,
+      fetchImpl: async (url) => ({ ok: true, arrayBuffer: async () => shots[Number(url.slice(-5, -4))] }),
+      store: async (buffer) => stored.push(buffer) && String(stored.length),
+    },
+  );
+
+  assert.ok(stored.length > 0);
+
+  for (const buffer of stored) {
+    const { data, info } = await sharp(buffer).raw().toBuffer({ resolveWithObject: true });
+    const isRed = (x, y) => {
+      const p = (y * info.width + x) * info.channels;
+      return data[p] > 150 && data[p + 1] < 90;
+    };
+
+    // The rim is at row 190. Nothing of the red artwork on it or above it,
+    // at the middle of the body or out toward its sides.
+    for (const fx of [0.35, 0.5, 0.65]) {
+      for (let y = 150; y <= 196; y += 2) {
+        assert.equal(isRed(Math.round(info.width * fx), y), false, `artwork at row ${y}`);
+      }
+    }
+  }
+});
+
 test("one view per angle is wrapped and stored, left-back-right", async () => {
   const shots = [
     await mugShot({ handle: "right" }),

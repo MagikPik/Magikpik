@@ -39,8 +39,37 @@ const SCENE_FACING = { left: -Math.PI / 2, back: 0, right: Math.PI / 2 };
 /** The slider's order, as in the merchant's Gelato mockup selection. */
 const SCENE_ORDER = ["left", "back", "right"];
 
-/** How far the base's ellipse rises at the sides, as a fraction of the image. */
-const BASE_CURVE = 0.025;
+/**
+ * How far a ring around the mug rises toward its sides, as a fraction of the
+ * image: almost nothing at the top of the print, a good deal at the bottom.
+ *
+ * Gelato's camera sits level with the rim and close to the mug, so the top
+ * edge of the print reads as a straight line while its bottom edge is a deep
+ * curve. Measured on Gelato's 11oz photos: about 3px in 1000 at the top and
+ * 60 at the base. One value for every row, as this used to be, lifted the top
+ * of the image over the rim and into the inside of the mug.
+ */
+const TOP_CURVE = 0.003;
+const BASE_CURVE = 0.06;
+
+/**
+ * The print's top edge below the highest point of the rim, and its bottom edge
+ * above the lowest point of the base, as fractions of the image. The top is
+ * then read off the photo itself where it can be (see refinePrintTop).
+ */
+const PRINT_TOP_BELOW_RIM = 0.036;
+const PRINT_BOTTOM_ABOVE_BASE = 0.002;
+
+/**
+ * How much of the image placeholder's height actually shows on the mug.
+ *
+ * The placeholder is taller than the band Gelato prints: on its own photos an
+ * image 0.785 wide for its height shows 0.846 wide, so about 3.5% is lost off
+ * the top and the same off the bottom. Drawing the whole height instead makes
+ * the picture narrower than Gelato's and leaves a gap beside it; drawing it
+ * any wider crops more than Gelato does and reads as too big for the mug.
+ */
+const PRINT_VISIBLE_HEIGHT = 0.928;
 
 /** Usual framing per angle, for when a body cannot be measured. */
 const SCENES = {
@@ -173,8 +202,15 @@ export async function detectBody(buffer, sceneName) {
     return fallback;
   }
 
-  // The print starts just below the rim's front edge.
-  return { left, right, top: tops[centre] + 0.025, bottom };
+  // The highest thing in the centre column is the FAR edge of the rim. The
+  // print starts below the near edge, the whole opening further down, and
+  // stops just short of the base.
+  return {
+    left,
+    right,
+    top: tops[centre] + PRINT_TOP_BELOW_RIM,
+    bottom: bottom - PRINT_BOTTOM_ABOVE_BASE,
+  };
 }
 
 /** Pixel geometry of one view, for mapping between it and the flat print. */
@@ -190,19 +226,23 @@ function geometryOf(body, width, height, facing) {
     cx: (x0 + x1) / 2,
     radius: (x1 - x0) / 2,
     facing,
-    // The camera sits a little above the mug, so a ring around it shows as
-    // an ellipse: a row rises by up to this many pixels toward the sides.
-    ellipse: BASE_CURVE * height,
+    // A ring around the mug shows as an ellipse: a row rises by up to this
+    // many pixels toward the sides, little at the top and more at the base.
+    ellipseTop: TOP_CURVE * height,
+    ellipseBottom: BASE_CURVE * height,
   };
+}
+
+/** How far the ring at this height (0 top .. 1 bottom) rises at the sides. */
+function ellipseAt(geometry, t) {
+  return geometry.ellipseTop + (geometry.ellipseBottom - geometry.ellipseTop) * t;
 }
 
 /** View row of a flat row, at a column facing the camera by `cos` (0..1). */
 function rowInView(geometry, fy, cos) {
-  return (
-    geometry.y0 +
-    ((fy + 0.5) / FLAT_H) * (geometry.y1 - geometry.y0) -
-    geometry.ellipse * (1 - cos)
-  );
+  const t = (fy + 0.5) / FLAT_H;
+
+  return geometry.y0 + t * (geometry.y1 - geometry.y0) - ellipseAt(geometry, t) * (1 - cos);
 }
 
 /** View column → flat column, or -1 when off the body. */
@@ -281,8 +321,7 @@ function calibrateFacing(view, back) {
 
   view.geometry.facing = best.facing;
 
-  // Then how far rows curve: text near the sides of a side view sits higher
-  // than the flat model puts it, by up to the ellipse of a ring.
+  // Every row this time, not every third.
   const score = () => {
     const mine = unrollColumns(view, 0, FLAT_W, 0.25);
     let sum = 0;
@@ -301,15 +340,7 @@ function calibrateFacing(view, back) {
     return count > FLAT_H * 10 ? sum / count : Infinity;
   };
 
-  let bestEllipse = { ellipse: view.geometry.ellipse, score: Infinity };
-  for (let e = 0; e <= view.height * 0.08; e += 1) {
-    view.geometry.ellipse = e;
-    const result = score();
-    if (result < bestEllipse.score) bestEllipse = { ellipse: e, score: result };
-  }
-  view.geometry.ellipse = bestEllipse.ellipse;
-
-  // And settle the angle again now the rows line up.
+  // And settle the angle again on that finer measure.
   const settled = view.geometry.facing;
   let bestFacing = { facing: settled, score: Infinity };
   for (let offset = -0.06; offset <= 0.06; offset += 0.005) {
@@ -428,8 +459,8 @@ export function findImageSlots(lum, seen, slotWidth) {
   }
 
   return [
-    { x0: Math.max(0, leftCentre - half), x1: leftCentre + half },
-    { x0: rightCentre - half, x1: Math.min(FLAT_W, rightCentre + half) },
+    { x0: Math.max(0, leftCentre - half), x1: leftCentre + half, centre: leftCentre },
+    { x0: rightCentre - half, x1: Math.min(FLAT_W, rightCentre + half), centre: rightCentre },
   ];
 }
 
@@ -927,6 +958,57 @@ function toFlatBox(box) {
 }
 
 /**
+ * Read where the print really starts off the photo.
+ *
+ * The rim is found as the first thing that is not backdrop, and that is a
+ * different place on a white rim than on a black one, so a fixed step down
+ * from it starts the image a few pixels inside the lip on one mug and leaves
+ * a sliver of Gelato's own picture showing on another.
+ *
+ * Just below the rim there is a band of bare glaze, the lip, and then the
+ * print. In each column the lip is the brightest row near the estimate and
+ * the print begins where the colour first leaves it. Columns through a white
+ * panel have no such step and say nothing; the median of the rest decides.
+ */
+function refinePrintTop(view) {
+  const { data, width, height, geometry } = view;
+  const from = Math.max(0, Math.round(geometry.y0 - height * 0.03));
+  const to = Math.min(height - 1, Math.round(geometry.y0 + height * 0.035));
+  const found = [];
+
+  const lumAt = (x, y) => {
+    const o = (y * width + x) * 3;
+    return 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+  };
+
+  for (let s = -0.6; s <= 0.6; s += 0.05) {
+    const x = Math.round(geometry.cx + geometry.radius * s);
+    let lip = from;
+
+    for (let y = from; y <= to; y += 1) {
+      if (lumAt(x, y) > lumAt(x, lip)) lip = y;
+    }
+
+    // Bare glaze is bright; a dark "brightest row" is not a lip at all.
+    if (lumAt(x, lip) < 200) continue;
+
+    for (let y = lip + 1; y <= to; y += 1) {
+      if (lumAt(x, lip) - lumAt(x, y) > 30) {
+        found.push(y);
+        break;
+      }
+    }
+  }
+
+  if (found.length < 5) return;
+
+  found.sort((a, b) => a - b);
+  // A hair early rather than late: late leaves a line of Gelato's own picture
+  // showing above the customer's.
+  geometry.y0 = found[Math.floor(found.length / 2)] - 2;
+}
+
+/**
  * Read a template off its mockups: one view per angle, their geometry, the
  * flat print, and where the image layer and each default text are.
  */
@@ -976,6 +1058,8 @@ async function analyseTemplate(mapping, urls, fetchImpl) {
     }),
   );
 
+  for (const view of views) refinePrintTop(view);
+
   const back = views.find((view) => view.scene === "back");
   const sides = views.filter((view) => view !== back);
   // Each step below holds the event loop for seconds on a small instance.
@@ -984,12 +1068,6 @@ async function analyseTemplate(mapping, urls, fetchImpl) {
   for (const view of sides) {
     calibrateFacing(view, back);
     await yieldToEventLoop();
-  }
-
-  // Same camera for every angle, so the back's rows curve the same way.
-  if (back && sides.length > 0) {
-    back.geometry.ellipse =
-      sides.reduce((sum, view) => sum + view.geometry.ellipse / view.height, 0) / sides.length * back.height;
   }
 
   const { flat, seen } = buildFlat(views);
@@ -1006,11 +1084,27 @@ async function analyseTemplate(mapping, urls, fetchImpl) {
         ? placeholder.width / placeholder.height
         : 75.33 / 96;
 
-  const slots = findImageSlots(lum, seen, aspect * FLAT_H) || [];
+  // The placeholder's own shape gives the image's width. What is measured off
+  // the photos runs wider (the outer ends are behind the handle and cannot be
+  // seen), and an image fitted to that was drawn too wide, so cropped top and
+  // bottom and too big for the mug. The inner end is the one edge the photos
+  // show clearly, so the image is set from there.
+  const trueWidth = aspect * FLAT_H;
+  const shownWidth = trueWidth / PRINT_VISIBLE_HEIGHT;
+  // Where Gelato's own picture is printed on these photos. All of it has to
+  // go, including whatever the narrower true-width image does not cover.
+  const printed = findImageSlots(lum, seen, trueWidth) || [];
+  const slots = printed.map((slot) => {
+    if (slot.x1 - slot.x0 <= shownWidth) return slot;
+
+    return slot.centre < FLAT_W / 2
+      ? { ...slot, x0: slot.x1 - shownWidth }
+      : { ...slot, x1: slot.x0 + shownWidth };
+  });
   await yieldToEventLoop();
   const texts = await locateTexts(lum, seen, slots, asArray(mapping?.gelatoTextPlaceholders));
 
-  return { views, flat, slots, texts };
+  return { views, flat, slots, printed, texts };
 }
 
 async function analysisFor(mapping, { loadImages, fetchImpl, variantId = "" }) {
@@ -1034,6 +1128,7 @@ async function analysisFor(mapping, { loadImages, fetchImpl, variantId = "" }) {
  *   - `image`: the generated image in each image slot (RGBA);
  *   - `text`: each edited text, ink only (RGBA);
  *   - `erase`: the boxes whose old wording is wiped first.
+ *   - `cover`: where Gelato's own picture is, wiped to bare mug first.
  * Each is transparent or empty where nothing changes.
  */
 async function drawChanges(analysis, artwork, changedTexts) {
@@ -1047,13 +1142,23 @@ async function drawChanges(analysis, artwork, changedTexts) {
   const erase = [];
 
   for (const slot of analysis.slots) {
+    const left = Math.round(slot.x0);
     const width = Math.round(slot.x1 - slot.x0);
     // Gelato's "slice" fit: fill the placeholder, crop the overflow.
-    const image = await sharp(artwork)
-      .resize(width, FLAT_H, { fit: "cover", position: "centre" })
+    const fitted = sharp(artwork).resize(width, FLAT_H, { fit: "cover", position: "centre" });
+
+    // A slot that runs off the flat print (behind the handle) keeps its size
+    // and loses the part that is off, rather than being squeezed to fit.
+    const from = Math.max(0, -left);
+    const visible = Math.min(width - from, FLAT_W - Math.max(0, left));
+
+    if (visible <= 0) continue;
+
+    const image = await fitted
+      .extract({ left: from, top: 0, width: visible, height: FLAT_H })
       .ensureAlpha()
       .toBuffer();
-    layers.push({ input: image, left: Math.max(0, Math.round(slot.x0)), top: 0 });
+    layers.push({ input: image, left: Math.max(0, left), top: 0 });
   }
 
   for (const { box, text } of changedTexts) {
@@ -1122,10 +1227,26 @@ async function drawChanges(analysis, artwork, changedTexts) {
     textLayers.push({ input: Buffer.from(svg), left: Math.round(area.x0), top: Math.round(area.y0) });
   }
 
+  // Gelato's picture is wiped to the bare glaze of the panel beside it: the
+  // column just past its inner edge, which every angle that shows the picture
+  // also shows.
+  const cover = asArray(analysis.printed).map((slot) => {
+    const leftHand = (slot.x0 + slot.x1) / 2 < FLAT_W / 2;
+
+    // The picture's inner edge is soft on a photo, so the wipe runs a little
+    // past where it was measured; the glaze is read from clear of that.
+    return {
+      x0: slot.x0 - (leftHand ? 3 : 10),
+      x1: slot.x1 + (leftHand ? 10 : 3),
+      reference: leftHand ? slot.x1 + 24 : slot.x0 - 24,
+    };
+  });
+
   return {
     image: await blank().composite(layers).raw().toBuffer(),
     text: await blank().composite(textLayers).raw().toBuffer(),
     erase,
+    cover,
   };
 }
 
@@ -1174,7 +1295,53 @@ function erasedPixel(view, box, x, fx, fy, k, cos) {
 async function projectOntoView(view, changes) {
   const { width, height, geometry } = view;
   const out = Buffer.from(view.data);
-  const { image, text, erase } = changes;
+  const { image, text, erase, cover = [] } = changes;
+
+  // Bare glaze for each wiped picture, as this view sees it.
+  const glaze = cover
+    .map((strip) => {
+      const column = viewColumnOf(geometry, strip.reference);
+      const x = Math.round(column.x);
+
+      // Out of sight from this angle: nothing here to copy from.
+      if (column.facing < 0.2 || x < 0 || x >= width) return null;
+
+      return { ...strip, x, cos: column.facing };
+    })
+    .filter(Boolean);
+
+  /** The image layer between flat pixels, so it is not blocky on the mug. */
+  const sampleImage = (fx, fy) => {
+    const ax = Math.max(0, Math.min(FLAT_W - 1, fx - 0.5));
+    const ay = Math.max(0, Math.min(FLAT_H - 1, fy - 0.5));
+    const xa = Math.floor(ax);
+    const ya = Math.floor(ay);
+    const xb = Math.min(FLAT_W - 1, xa + 1);
+    const yb = Math.min(FLAT_H - 1, ya + 1);
+    const tx = ax - xa;
+    const ty = ay - ya;
+    const corners = [
+      [(ya * FLAT_W + xa) * 4, (1 - tx) * (1 - ty)],
+      [(ya * FLAT_W + xb) * 4, tx * (1 - ty)],
+      [(yb * FLAT_W + xa) * 4, (1 - tx) * ty],
+      [(yb * FLAT_W + xb) * 4, tx * ty],
+    ];
+
+    let alpha = 0;
+    const rgb = [0, 0, 0];
+
+    for (const [c, weight] of corners) {
+      const a = (image[c + 3] / 255) * weight;
+      alpha += a;
+      rgb[0] += image[c] * a;
+      rgb[1] += image[c + 1] * a;
+      rgb[2] += image[c + 2] * a;
+    }
+
+    return alpha > 0
+      ? { alpha, r: rgb[0] / alpha, g: rgb[1] / alpha, b: rgb[2] / alpha }
+      : null;
+  };
   const feather = Math.max(2, Math.round(width * 0.003));
   const x0 = Math.ceil(geometry.x0);
   const x1 = Math.floor(geometry.x1);
@@ -1189,15 +1356,46 @@ async function projectOntoView(view, changes) {
     const lit = 0.82 + 0.18 * Math.sqrt(1 - s * s);
     const edge = Math.min(1, (x - x0) / feather, (x1 - 1 - x) / feather);
     const cos = Math.sqrt(1 - s * s);
-    const rise = geometry.ellipse * (1 - cos);
-    const yStart = Math.max(0, Math.round(y0 - rise));
-    const yEnd = Math.min(height, Math.round(y1 - rise));
+    // The ring at each height rises by a different amount (see ellipseAt), so
+    // a view row is turned back into a flat row by undoing that per column.
+    const away = 1 - cos;
+    const riseTop = geometry.ellipseTop * away;
+    const riseSpan = (geometry.ellipseBottom - geometry.ellipseTop) * away;
+    const yStart = Math.max(0, Math.round(y0 - riseTop));
+    const yEnd = Math.min(height, Math.round(y1 - geometry.ellipseBottom * away));
     const col = Math.min(FLAT_W - 1, Math.floor(fx));
 
     const wipes = erase.filter((box) => fx >= box.x0 && fx < box.x1);
 
+    // Gelato's own picture goes first, a few rows past the print each way so
+    // no line of it is left along the top or bottom.
+    const strip = glaze.find((item) => fx >= item.x0 && fx < item.x1);
+
+    if (strip) {
+      const from = Math.max(0, yStart - 4);
+      const to = Math.min(height, yEnd + 4);
+
+      for (let y = from; y < to; y += 1) {
+        const flatY = ((y + riseTop - y0) / (y1 - y0 - riseSpan)) * FLAT_H;
+        const sy = Math.max(
+          0,
+          Math.min(height - 1, Math.round(rowInView(geometry, flatY - 0.5, strip.cos))),
+        );
+        const from3 = (sy * width + strip.x) * 3;
+        const o = (y * width + x) * 3;
+
+        out[o] = view.data[from3];
+        out[o + 1] = view.data[from3 + 1];
+        out[o + 2] = view.data[from3 + 2];
+      }
+    }
+
     for (let y = yStart; y < yEnd; y += 1) {
-      const fy = Math.min(FLAT_H - 1, Math.max(0, Math.floor(((y + rise - y0) / (y1 - y0)) * FLAT_H)));
+      const flatY = ((y + riseTop - y0) / (y1 - y0 - riseSpan)) * FLAT_H;
+      const fy = Math.min(
+        FLAT_H - 1,
+        Math.max(0, Math.floor(((y + riseTop - y0) / (y1 - y0 - riseSpan)) * FLAT_H)),
+      );
       const c = (fy * FLAT_W + col) * 4;
       const o = (y * width + x) * 3;
 
@@ -1211,11 +1409,12 @@ async function projectOntoView(view, changes) {
       const vEdge = Math.min(1, (y - yStart) / feather, (yEnd - 1 - y) / feather);
       const rim = Math.max(0, Math.min(edge, vEdge));
 
-      const imageAlpha = (image[c + 3] / 255) * rim;
+      const sample = sampleImage(fx, flatY);
+      const imageAlpha = sample ? sample.alpha * rim : 0;
       if (imageAlpha > 0) {
-        for (let k = 0; k < 3; k += 1) {
-          out[o + k] = Math.round(out[o + k] * (1 - imageAlpha) + image[c + k] * lit * imageAlpha);
-        }
+        out[o] = Math.round(out[o] * (1 - imageAlpha) + sample.r * lit * imageAlpha);
+        out[o + 1] = Math.round(out[o + 1] * (1 - imageAlpha) + sample.g * lit * imageAlpha);
+        out[o + 2] = Math.round(out[o + 2] * (1 - imageAlpha) + sample.b * lit * imageAlpha);
       }
 
       const inkAlpha = (text[c + 3] / 255) * rim;
