@@ -250,40 +250,6 @@ export async function saveCustomization({
   };
 }
 
-/**
- * Swap the real mockup into designs saved with a temporary one.
- *
- * A customer who adds to cart before Gelato's render has finished saves the
- * temporary mockup as the picture of their order. When the real one arrives it
- * takes over everywhere that picture is read from here: the cart thumbnail,
- * the order's preview and the pending-orders view.
- *
- * Returns how many designs were updated.
- */
-export async function promoteApprovedMockup({ shop, fromKeys, toKey, requestUrl }) {
-  const keys = (Array.isArray(fromKeys) ? fromKeys : [])
-    .map((key) => toTrimmedString(key))
-    .filter(Boolean);
-  const realKey = toTrimmedString(toKey);
-
-  if (!shop || keys.length === 0 || !realKey) {
-    return 0;
-  }
-
-  const baseUrl =
-    toTrimmedString(process.env.SHOPIFY_APP_URL) || toTrimmedString(requestUrl);
-
-  const result = await prisma.customization.updateMany({
-    where: { shop, previewKey: { in: keys } },
-    data: {
-      previewKey: realKey,
-      previewUrl: buildSignedAssetUrl(realKey, { ttlMs: FULFILMENT_TTL_MS, baseUrl }),
-    },
-  });
-
-  return result?.count || 0;
-}
-
 /** Look one up by id, scoped to the shop. */
 export async function getCustomization(shop, id) {
   const customizationId = toTrimmedString(id);
