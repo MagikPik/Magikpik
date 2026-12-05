@@ -194,6 +194,65 @@
         self.applyVariant();
       });
     });
+
+    this.followThumbnails();
+  };
+
+  /**
+   * Select a variant outright, as if its option buttons had been pressed.
+   */
+  Block.prototype.selectVariant = function selectVariant(variant) {
+    var self = this;
+
+    queryAll(this.root, "[data-mtc-option]").forEach(function (group, index) {
+      var value = variant.options[index];
+
+      self.chosen[index] = value;
+
+      queryAll(group, ".mtc__option-value").forEach(function (button) {
+        button.classList.toggle("is-selected", button.dataset.mtcOptionValue === value);
+      });
+
+      var label = query(group, ".mtc__option-name strong");
+      if (label) label.textContent = value;
+    });
+
+    this.applyVariant();
+  };
+
+  /**
+   * A mug photo in the gallery is a way of choosing a colour.
+   *
+   * The gallery's thumbnails are Gelato's shots of each colour. A customer who
+   * clicks the pink mug has, as far as they are concerned, picked pink, and
+   * then found their design previewed on white because only the option buttons
+   * changed the variant. Each thumbnail carries its place in the design's
+   * image list; that image's id is in the file name of the photo Shopify holds
+   * for one variant, which says which colour was clicked. A photo that belongs
+   * to no single colour (the back of the mug) changes nothing.
+   */
+  Block.prototype.followThumbnails = function followThumbnails() {
+    var self = this;
+
+    document.addEventListener("click", function (event) {
+      var thumb = event.target.closest && event.target.closest("[data-image-index]");
+
+      if (!thumb || !self.mapping || !self.variants) return;
+      if (thumb.dataset.mappingId && thumb.dataset.mappingId !== self.mapping.mappingId) return;
+
+      var ids = Array.isArray(self.mapping.imageIds) ? self.mapping.imageIds : [];
+      var imageId = ids[Number(thumb.dataset.imageIndex)];
+
+      if (!imageId) return;
+
+      var match = null;
+
+      self.variants.forEach(function (variant) {
+        if (!match && variant.image && variant.image.indexOf(imageId) !== -1) match = variant;
+      });
+
+      if (match && String(match.id) !== self.variantId) self.selectVariant(match);
+    });
   };
 
   /** Match the chosen options to a variant, and follow it. */
