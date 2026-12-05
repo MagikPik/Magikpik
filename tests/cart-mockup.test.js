@@ -343,3 +343,29 @@ test("a line that also holds the customer's own text is shortened, never hidden"
   assert.notEqual(line.style.display, "none");
   assert.equal(designLink.textContent, "View your design");
 });
+
+test("a lazy-loaded cart photo is disarmed, so the theme cannot put its own back", async () => {
+  // The live theme prints the photo as a placeholder with the real address in
+  // data-srcset, and its loader copies that into srcset on scroll. That landed
+  // after the swap: the cart showed the product photo, a click showed the design.
+  const { photo } = cartRow({ propertyText: (url) => `Custom design: ${url}` });
+
+  photo.attributes["data-srcset"] = "product_150x.jpg 1x, product_150x@2x.jpg 2x";
+  photo.attributes["data-master"] = "product_{width}x.jpg";
+  photo.attributes.onload = "theme.LazyImage.inlineCheck(this)";
+
+  const classes = new Set(["rimage__img", "lazyload"]);
+  photo.classList = {
+    remove: (...names) => names.forEach((name) => classes.delete(name)),
+    add: (name) => classes.add(name),
+  };
+
+  await settle();
+
+  assert.equal(photo.src, "/apps/magiktoon/preview-image/cust_1");
+  assert.equal(photo.getAttribute("data-srcset"), null, "nothing left for the loader to load");
+  assert.equal(photo.getAttribute("data-master"), null);
+  assert.equal(photo.getAttribute("onload"), null);
+  assert.equal(classes.has("lazyload"), false, "the loader no longer looks at it");
+  assert.equal(classes.has("lazyloaded"), true, "and the theme still shows it");
+});

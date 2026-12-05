@@ -167,8 +167,14 @@
     var image = productImage(row);
     var inserted = row.querySelector("img." + INSERTED_CLASS);
 
-    // Already ours.
-    if (image && isShown(image) && image.getAttribute("data-mtc-design") === url) {
+    // Already ours, and still showing it: a theme's lazy loader can put its
+    // own photo back onto an image that carries our mark.
+    if (
+      image &&
+      isShown(image) &&
+      image.getAttribute("data-mtc-design") === url &&
+      showsDesign(image, url)
+    ) {
       return Promise.resolve(true);
     }
 
@@ -184,13 +190,8 @@
         image = productImage(row);
 
         if (image && isShown(image)) {
-          // srcset wins over src in every browser, so it has to go or the
-          // theme's own image comes straight back at the next resize.
-          image.removeAttribute("srcset");
-          image.removeAttribute("sizes");
-
-          image.src = url;
-          image.setAttribute("data-mtc-design", url);
+          setDesign(image, url);
+          keepDesign(image, url);
 
           // The theme's photo is visible after all: one picture, not two.
           var stale = row.querySelector("img." + INSERTED_CLASS);
@@ -223,6 +224,64 @@
 
       probe.src = url;
     });
+  }
+
+  /** Whether the image is showing the design, and nothing is set to override it. */
+  function showsDesign(image, url) {
+    var current = image.getAttribute("src") || image.src;
+
+    return current === url && !image.getAttribute("srcset");
+  }
+
+  /**
+   * Put the design on the image so that it stays there.
+   *
+   * srcset wins over src in every browser, so it has to go or the theme's own
+   * image comes straight back at the next resize.
+   *
+   * A lazy-loaded image has to be disarmed as well. The live theme prints its
+   * cart photo as a blank placeholder with the real address in data-srcset,
+   * and its loader copies that into srcset when the image scrolls into view.
+   * That happened after the design went on, so the cart showed the plain
+   * product photo while a click on it opened the customer's own mockup. With
+   * the data- attributes and the "lazyload" class gone, the loader has nothing
+   * to load and no reason to look.
+   */
+  function setDesign(image, url) {
+    ["srcset", "sizes", "data-srcset", "data-src", "data-sizes", "data-master", "data-bgset", "onload"].forEach(
+      function (name) {
+        image.removeAttribute(name);
+      },
+    );
+
+    image.onload = null;
+
+    if (image.classList) {
+      image.classList.remove("lazyload", "lazyloading");
+      // Themes fade a lazy image in on this class; without it ours stays hidden.
+      image.classList.add("lazyloaded");
+    }
+
+    image.src = url;
+    image.setAttribute("data-mtc-design", url);
+  }
+
+  /**
+   * Put the design back if something else replaces it.
+   *
+   * A loader that had already picked the image up before it was disarmed
+   * still finishes its work a moment later. Watching the two attributes it
+   * writes catches that, whichever loader the theme uses.
+   */
+  function keepDesign(image, url) {
+    image.__mtcKeep = url;
+
+    if (image.__mtcKept || !window.MutationObserver) return;
+    image.__mtcKept = true;
+
+    new MutationObserver(function () {
+      if (!showsDesign(image, image.__mtcKeep)) setDesign(image, image.__mtcKeep);
+    }).observe(image, { attributes: true, attributeFilter: ["src", "srcset"] });
   }
 
   /**
