@@ -96,7 +96,9 @@ const STYLES = `
   color: var(--mtc-ink);
   margin: 0 auto;
   max-width: 1440px;
-  padding: 32px 24px 64px;
+  /* Tight at the top: every pixel above the steps pushes the second step
+     further below the bottom of a laptop screen. */
+  padding: 20px 24px 64px;
   width: 100%;
 }
 
@@ -111,14 +113,14 @@ const STYLES = `
   display: inline-flex;
   font: inherit;
   gap: 8px;
-  margin-bottom: 20px;
-  padding: 8px 0;
+  margin-bottom: 8px;
+  padding: 6px 0;
   text-decoration: none;
 }
 
 .mtcp__breadcrumb:hover { color: var(--mtc-accent); }
 
-.mtcp__head { margin-bottom: 28px; }
+.mtcp__head { margin-bottom: 16px; }
 
 .mtcp__title {
   font-size: clamp(26px, 4vw, 38px);
@@ -360,12 +362,21 @@ const STYLES = `
 
 /* ---- panel ---- */
 
-.mtcp__panel { display: grid; gap: 32px; }
+/*
+ * The steps sit close together, and deliberately.
+ *
+ * Spaced generously, Step 1 filled a laptop screen on its own and Step 2
+ * started below the bottom of it. A customer testing a purchase uploaded
+ * their photo and then did not know there was anything further to do. With
+ * the boxes this close the top of the next step is on screen, which is what
+ * says "keep going".
+ */
+.mtcp__panel { display: grid; gap: 14px; }
 
-.mtcp__panel-head { display: grid; gap: 8px; margin-bottom: 8px; }
+.mtcp__panel-head { display: grid; gap: 4px; margin-bottom: 2px; }
 
 .mtcp__panel-title {
-  font-size: 28px;
+  font-size: 24px;
   font-weight: 800;
   letter-spacing: -0.02em;
   margin: 0;
@@ -373,26 +384,26 @@ const STYLES = `
 
 .mtcp__panel-sub {
   color: var(--mtc-body);
-  font-size: 16px;
+  font-size: 15px;
   margin: 0;
 }
 
 /* Steps styled as boxed cards for better visual hierarchy and modern look. */
 .mtcp__step {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   justify-items: start;
   background: var(--mtc-surface);
   border: 1px solid var(--mtc-border);
   border-radius: var(--mtc-radius);
-  padding: 24px;
+  padding: 18px 20px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
 }
 
 .mtcp__step-title {
   font-size: 18px;
   font-weight: 700;
-  margin: 0 0 4px;
+  margin: 0;
 }
 
 .mtcp__help {
@@ -529,8 +540,8 @@ const STYLES = `
   cursor: pointer;
   display: flex;
   font: inherit;
-  gap: 20px;
-  padding: 22px;
+  gap: 16px;
+  padding: 14px 16px;
   text-align: left;
   width: 100%;
 }
