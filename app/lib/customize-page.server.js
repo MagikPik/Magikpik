@@ -2584,9 +2584,11 @@ const SCRIPT = `
       productId: DATA.productId,
       mappingId: state.mapping ? state.mapping.mappingId : "",
       generationId: sentGenerationId,
-      // The colourway being bought. The server narrows Gelato's mockup gallery
-      // to it, so a white mug is no longer previewed on a pink body.
+      // The colourway being bought, by id and by name. Gelato renders the
+      // mockup on the template variant of the same name, so a white mug is
+      // not previewed on a black one.
       variantId: DATA.variantId,
+      variantTitle: (DATA.product && DATA.product.variantTitle) || "",
       text: sentText
     });
     // A little longer than the server's own render limit, so the server's

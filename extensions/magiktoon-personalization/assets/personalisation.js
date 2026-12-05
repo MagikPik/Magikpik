@@ -213,12 +213,19 @@
 
     this.variantId = String(match.id);
 
+    // The customizer shows the colour being bought, by name and by photo. Left
+    // as they were rendered, both stayed on whichever colour the page loaded
+    // with, so a white mug was personalised on a picture of a black one.
+    if (match.title) this.variantTitle = match.title;
+    if (match.image) this.productImage = match.image;
+
     var price = query(this.root, "[data-mtc-price]");
 
     if (price && match.price) {
       // Liquid renders money server-side; without a formatter here, showing the
       // raw minor units would be worse than leaving the original in place.
       price.textContent = formatMoney(match.price);
+      this.price = price.textContent;
     }
 
     if (this.elements.open && this.mapping) {

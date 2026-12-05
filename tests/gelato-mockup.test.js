@@ -199,6 +199,22 @@ test("the mapped variant is chosen, not merely the first", () => {
   assert.equal(pickTemplateVariant({ variants: [] }, MAPPING), null);
 });
 
+test("the mockup is rendered on the colour the customer chose", () => {
+  // The design is saved against white. A customer buying black must not be
+  // shown a white mug, and the other way about.
+  assert.equal(pickTemplateVariant(TEMPLATE, MAPPING, "Ceramic Black").id, "var_black");
+  assert.equal(
+    pickTemplateVariant(TEMPLATE, { gelatoVariantId: "var_black" }, "ceramic white ").id,
+    "var_white",
+  );
+
+  // A colour the template does not have falls back to the design's own.
+  assert.equal(
+    pickTemplateVariant(TEMPLATE, { gelatoVariantId: "var_black" }, "Ceramic Pink").id,
+    "var_black",
+  );
+});
+
 /** A fake Gelato that renders on the second poll. */
 function fakeGelato({ previewAfter = 1, failCreate = false } = {}) {
   const calls = [];
