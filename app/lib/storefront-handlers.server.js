@@ -674,6 +674,8 @@ export async function storefrontMockupAction({ request }) {
           artworkUrl,
           backgroundUrl,
           textValues: body?.text,
+          // The colour the customer chose, so the mockup is rendered on it.
+          variantTitle: toTrimmedString(body?.variantTitle),
           // The browser polls while this runs, so the render is not bound by
           // the app proxy's request timeout. Gelato usually needs one to two
           // minutes; giving up sooner deletes a render that was nearly done.

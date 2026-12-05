@@ -355,8 +355,19 @@ function staleTextResolver(mapping, values, liveNames) {
   };
 }
 
-/** The template variant this mapping prints, or the template's only one. */
-export function pickTemplateVariant(template, mapping) {
+/**
+ * The template variant to render the mockup on.
+ *
+ * The colour the customer chose comes first. Gelato publishes a template's
+ * variants to Shopify under the same names ("Ceramic White"), so the name of
+ * the Shopify variant being bought picks the template variant directly.
+ * Without it every mockup came out in the one colour saved on the design,
+ * whatever had been selected on the product page.
+ *
+ * Failing a match: the variant saved on the design, then white, then the
+ * first there is.
+ */
+export function pickTemplateVariant(template, mapping, variantTitle = "") {
   const variants = asArray(
     template?.variants ||
     template?.templateVariants ||
@@ -367,8 +378,13 @@ export function pickTemplateVariant(template, mapping) {
   if (variants.length === 0) return null;
 
   const wanted = toTrimmedString(mapping?.gelatoVariantId || mapping?.variantId);
+  const chosen = toTrimmedString(variantTitle).toLowerCase();
 
   return (
+    (chosen &&
+      variants.find(
+        (variant) => toTrimmedString(variant.title || variant.name).toLowerCase() === chosen,
+      )) ||
     variants.find(
       (variant) =>
         variant.id === wanted ||
@@ -396,6 +412,8 @@ export async function renderGelatoMockup(
     artworkUrl,
     backgroundUrl = "",
     textValues = {},
+    // The name of the colour the customer is buying ("Ceramic White").
+    variantTitle = "",
     timeoutMs: optTimeoutMs,
   },
   deps = {},
@@ -469,7 +487,7 @@ export async function renderGelatoMockup(
   try {
     console.log(`[MOCKUP-STEP 2/5] 📋 Fetching template ${templateId} & picking variant from Gelato...`);
     const template = await request(`/templates/${encodeURIComponent(templateId)}`);
-    const variant = pickTemplateVariant(template, mapping);
+    const variant = pickTemplateVariant(template, mapping, variantTitle);
 
     if (!variant) {
       console.error(`[MOCKUP-STEP 2/5] ❌ Template ${templateId} variant not found for mapping ${mapping?.id}`);
