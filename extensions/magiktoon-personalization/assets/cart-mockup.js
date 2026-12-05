@@ -20,10 +20,20 @@
  * text rather than links; there the hidden customization id is read from
  * /cart.js and the design served through a stable app-proxy path.
  *
- * NOTHING ELSE IS TOUCHED. No styles, no classes, no layout, no text — the
- * theme keeps its cart exactly as it built it, with one different picture in
- * it. A row that cannot be matched is left alone: a cart showing the stock
- * photo is where we started, a cart broken by an app is lost revenue.
+ * WHAT ELSE CHANGES ON A MATCHED ROW
+ * ---------------------------------
+ * Two things, both about the design the row now shows:
+ *
+ *   - The picture opens the design, large, over the cart. It used to follow
+ *     the theme's link to the product page, which shows the blank product —
+ *     the opposite of what someone clicking their own design wants.
+ *   - The "Custom design" line is hidden. It printed the design's signed
+ *     address in full, three lines of letters and digits, and following it
+ *     left the shop for a bare image with no way back.
+ *
+ * Nothing else is touched: no layout, no classes, no other text. A row that
+ * cannot be matched is left alone: a cart showing the stock photo is where we
+ * started, a cart broken by an app is lost revenue.
  */
 (function () {
   "use strict";
@@ -138,6 +148,16 @@
    * @returns {Promise<boolean>} whether the row now carries the design.
    */
   function paint(row, url) {
+    return paintImage(row, url).then(function (painted) {
+      // Every time, not only on the first paint: a theme that redraws its cart
+      // hands back a fresh row with the link showing and the picture unbound.
+      if (painted) decorate(row, url);
+
+      return painted;
+    });
+  }
+
+  function paintImage(row, url) {
     // The app's own blocks are never a cart row. The personalisation form
     // carries data-variant-id, which the key lookup falls back to, so on a
     // product page whose variant was in the cart it was taken for a row and
@@ -203,6 +223,184 @@
 
       probe.src = url;
     });
+  }
+
+  /**
+   * Make the row's picture open the design, and take the long link away.
+   */
+  function decorate(row, url) {
+    var image = row.querySelector("img[data-mtc-design]");
+
+    if (!image) return;
+
+    // The theme wraps the picture in a link to the product page. Binding the
+    // link as well as the picture covers a keyboard user, whose Enter lands on
+    // the link and never on the image inside it.
+    var link = image.closest ? image.closest("a") : null;
+
+    if (link && row.contains(link)) {
+      opensDesign(link, url);
+    } else if (!image.hasAttribute("tabindex")) {
+      image.setAttribute("tabindex", "0");
+      image.setAttribute("role", "button");
+      image.addEventListener("keydown", function (event) {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          showDesign(image.__mtcDesign, image);
+        }
+      });
+    }
+
+    opensDesign(image, url);
+
+    toArray(row.querySelectorAll('a[href*="' + ASSET_PATH + '"]')).forEach(function (anchor) {
+      if (anchor.querySelector("img")) return;
+
+      // Still a way in, should the line have to stay on screen.
+      opensDesign(anchor, url);
+
+      if (anchor.__mtcTidied) return;
+      anchor.__mtcTidied = true;
+
+      var parts = propertyLine(anchor, row);
+
+      if (parts) {
+        // Hidden, never removed: the link is also how a row is told apart
+        // from its neighbours, on this run and every later one.
+        parts.forEach(function (node) {
+          node.style.display = "none";
+        });
+      } else {
+        // The line could not be isolated from the text around it, so it
+        // stays, saying what it is instead of spelling out its address.
+        anchor.textContent = "View your design";
+      }
+    });
+  }
+
+  /** A click on this opens the design over the cart instead of leaving it. */
+  function opensDesign(node, url) {
+    node.__mtcDesign = url;
+
+    if (node.__mtcOpens) return;
+    node.__mtcOpens = true;
+
+    node.style.cursor = "zoom-in";
+    node.setAttribute("title", "View your design");
+
+    node.addEventListener("click", function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      showDesign(node.__mtcDesign, node);
+    });
+  }
+
+  /**
+   * The elements that make up the "Custom design" line, or null.
+   *
+   * Themes print a property as a definition pair, or as one element holding
+   * the label and the link. Either is hidden whole. Anything that also holds
+   * other text (every property in one paragraph, say) is refused: hiding it
+   * would take the customer's name and year off the cart with it.
+   */
+  function propertyLine(anchor, row) {
+    var named = function (node) {
+      return String(node.textContent || "").indexOf(VISIBLE_PROPERTY) !== -1;
+    };
+
+    var definition = anchor.closest ? anchor.closest("dd") : null;
+
+    if (definition && row.contains(definition)) {
+      var term = definition.previousElementSibling;
+
+      if (term && term.tagName === "DT" && named(term)) return [term, definition];
+    }
+
+    var node = anchor;
+
+    for (var steps = 0; steps < 4; steps += 1) {
+      node = node.parentElement;
+
+      if (!node || node === row || !row.contains(node) || node.querySelector("img")) {
+        return null;
+      }
+
+      if (!named(node)) continue;
+
+      var rest = String(node.textContent || "")
+        .replace(anchor.textContent || "", "")
+        .replace(VISIBLE_PROPERTY, "")
+        .replace(/[\s:：\-–—]/g, "");
+
+      return rest === "" ? [node] : null;
+    }
+
+    return null;
+  }
+
+  var viewer = null;
+
+  /**
+   * The design, large, over the page. Closed by the button, by Escape, or by
+   * clicking anywhere off the picture; focus goes back where it came from.
+   */
+  function showDesign(url, opener) {
+    if (!url) return;
+
+    hideDesign();
+
+    var backdrop = document.createElement("div");
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.setAttribute("aria-label", "Your design");
+    backdrop.style.cssText =
+      "position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;" +
+      "justify-content:center;padding:24px;background:rgba(0,0,0,0.78);cursor:zoom-out;";
+
+    var picture = document.createElement("img");
+    picture.src = url;
+    picture.alt = "Your design on the product";
+    picture.style.cssText =
+      "max-width:min(92vw,900px);max-height:88vh;width:auto;height:auto;" +
+      "border-radius:8px;background:#fff;box-shadow:0 12px 40px rgba(0,0,0,0.4);cursor:default;";
+
+    var close = document.createElement("button");
+    close.type = "button";
+    close.setAttribute("aria-label", "Close and return to your cart");
+    close.textContent = "\u00d7";
+    close.style.cssText =
+      "position:absolute;top:16px;right:16px;width:44px;height:44px;border:0;" +
+      "border-radius:50%;background:#fff;color:#111;font-size:28px;line-height:1;cursor:pointer;";
+
+    backdrop.appendChild(picture);
+    backdrop.appendChild(close);
+
+    backdrop.addEventListener("click", function (event) {
+      if (event.target !== picture) hideDesign();
+    });
+
+    var onKey = function (event) {
+      if (event.key === "Escape") hideDesign();
+    };
+
+    document.addEventListener("keydown", onKey);
+
+    viewer = { node: backdrop, onKey: onKey, opener: opener };
+
+    document.body.appendChild(backdrop);
+    close.focus();
+  }
+
+  function hideDesign() {
+    if (!viewer) return;
+
+    document.removeEventListener("keydown", viewer.onKey);
+    viewer.node.remove();
+
+    var opener = viewer.opener;
+    viewer = null;
+
+    if (opener && opener.focus && document.contains(opener)) opener.focus();
   }
 
   /** Inside the product image block, the personalisation form or the customizer. */
