@@ -27,17 +27,6 @@
     if (node) node.hidden = true;
   }
 
-  /** Whether focus arrived from the keyboard rather than a click or tap. */
-  function isKeyboardFocus(node) {
-    try {
-      return node.matches(":focus-visible");
-    } catch (unsupported) {
-      // Browsers too old for :focus-visible: never pause on focus, so the
-      // slider cannot get stuck. Hover still pauses it.
-      return false;
-    }
-  }
-
   /**
    * The image URL for one design.
    *
@@ -78,11 +67,6 @@
     this.proxyBase = (root.dataset.proxyBase || "/apps/magiktoon").replace(/\/$/, "");
     this.showThumbnails = root.dataset.showThumbnails !== "false";
     this.sideBySide = root.dataset.sideBySide !== "false";
-    this.autoplay = root.dataset.autoplay !== "false";
-    this.autoplayMs = Math.max(2, Number(root.dataset.autoplaySeconds) || 4) * 1000;
-    this.timer = null;
-    // Reasons autoplay is held back right now; it runs only when this is empty.
-    this.pausedBy = {};
 
     this.designMode =
       root.dataset.designMode === "true" ||
@@ -107,11 +91,6 @@
     this.image.onload = function () {
       show(self.image);
       hide(self.placeholder);
-
-      // Restart the fade-in on every change, not only the first.
-      self.image.classList.remove("mtcv__image--enter");
-      void self.image.offsetWidth;
-      self.image.classList.add("mtcv__image--enter");
     };
 
     this.image.onerror = function () {
@@ -145,199 +124,6 @@
     if (!this.thumbs) return;
 
     this.syncThumbnails();
-    this.markSelected(
-      this.thumbs.querySelector(
-        '.mtcv__thumb[data-mapping-id="' + chosen.mappingId + '"][data-image-index="0"]'
-      )
-    );
-  };
-
-  /**
-   * The slides autoplay moves through: every image of the selected design,
-   * then the product's own photos. Other designs are left out on purpose —
-   * their thumbnails change what gets printed, which a timer must never do.
-   */
-  Preview.prototype.slides = function slides() {
-    var self = this;
-
-    if (!this.thumbs) return [];
-
-    return queryAll(this.thumbs, ".mtcv__thumb").filter(function (button) {
-      var mappingId = button.dataset.mappingId;
-
-      return !mappingId || (self.selected && mappingId === self.selected.mappingId);
-    });
-  };
-
-  /** Show one slide large: a view of the selected design, or a product photo. */
-  Preview.prototype.showSlide = function showSlide(button) {
-    if (!button) return;
-
-    var alt = button.querySelector("img").alt;
-
-    if (button.dataset.mappingId) {
-      this.currentIndex = Number(button.dataset.imageIndex);
-      this.setImage(button.dataset.imageUrl, alt);
-    } else {
-      this.setImage(button.dataset.mtcvPhoto, alt);
-    }
-
-    this.markSelected(button);
-  };
-
-  /** Advance to the next slide, wrapping round to the first. */
-  Preview.prototype.next = function next() {
-    var list = this.slides();
-
-    if (list.length < 2) return;
-
-    var current = this.thumbs.querySelector('.mtcv__thumb[aria-checked="true"]');
-    var position = list.indexOf(current);
-
-    this.showSlide(list[(position + 1) % list.length]);
-  };
-
-  /**
-   * (Re)start the countdown to the next slide.
-   *
-   * The state is written to `data-mtcv-autoplay` on the block, so DevTools
-   * shows at a glance whether the slider is running and, if not, why.
-   */
-  Preview.prototype.startAutoplay = function startAutoplay() {
-    var self = this;
-
-    this.stopAutoplay();
-
-    if (!this.autoplay) return this.setState("off:setting");
-
-    var count = this.slides().length;
-
-    if (count < 2) return this.setState("off:" + count + "-slide");
-
-    for (var reason in this.pausedBy) {
-      if (this.pausedBy[reason]) return this.setState("paused:" + reason);
-    }
-
-    this.timer = window.setInterval(function () {
-      self.next();
-    }, this.autoplayMs);
-
-    this.setState("running:" + count + "-slides:" + this.autoplayMs + "ms");
-  };
-
-  Preview.prototype.setState = function setState(state) {
-    this.root.setAttribute("data-mtcv-autoplay", state);
-  };
-
-  Preview.prototype.stopAutoplay = function stopAutoplay() {
-    if (this.timer) window.clearInterval(this.timer);
-    this.timer = null;
-  };
-
-  /** Hold autoplay back for one reason, or release that reason. */
-  Preview.prototype.pause = function pause(reason, paused) {
-    this.pausedBy[reason] = paused;
-
-    if (paused) {
-      this.stopAutoplay();
-    } else {
-      this.startAutoplay();
-    }
-  };
-
-  /**
-   * Put the customer's own saved design at the front of the slider and show it.
-   *
-   * It used to replace the image and switch autoplay off for good — and since
-   * the saved design is restored from the browser on every visit, anyone who
-   * had customized the product once never saw the slider move again. As the
-   * first slide it is what the customer sees on arrival, and the cycle keeps
-   * coming back to it.
-   */
-  Preview.prototype.addSavedSlide = function addSavedSlide(url) {
-    var self = this;
-
-    if (!this.thumbs) {
-      this.setImage(url, "Your saved design");
-      return;
-    }
-
-    var button = this.thumbs.querySelector("[data-mtcv-saved]");
-
-    if (!button) {
-      button = document.createElement("button");
-      button.type = "button";
-      button.className = "mtcv__thumb";
-      button.setAttribute("role", "radio");
-      button.setAttribute("aria-checked", "false");
-      button.dataset.mtcvSaved = "true";
-
-      var image = document.createElement("img");
-      image.className = "mtcv__thumb-image";
-      image.alt = "Your saved design";
-      image.width = 160;
-      image.height = 160;
-
-      // A preview minted against an old tunnel no longer resolves: drop the
-      // slide rather than cycle onto a broken image.
-      image.onerror = function () {
-        var wasShowing = button.getAttribute("aria-checked") === "true";
-
-        button.remove();
-        self.syncThumbnails();
-        if (wasShowing) self.showSlide(self.slides()[0]);
-        self.startAutoplay();
-      };
-
-      button.appendChild(image);
-      this.thumbs.insertBefore(button, this.thumbs.firstChild);
-    }
-
-    button.dataset.mtcvPhoto = url;
-    button.querySelector("img").src = url;
-
-    this.showSlide(button);
-    this.syncThumbnails();
-    this.startAutoplay();
-  };
-
-  /**
-   * Wire up autoplay once the strip exists.
-   *
-   * It runs on its own, with no interaction needed. There is deliberately no
-   * hover pause: the gallery fills half the page, the mouse naturally rests
-   * on it while someone watches, and the slider looked broken. Clicking a
-   * thumbnail restarts the countdown rather than stopping it. It holds only
-   * while the tab is in the background and while a keyboard user is tabbing
-   * through the thumbnails.
-   */
-  Preview.prototype.setupAutoplay = function setupAutoplay() {
-    var self = this;
-
-    if (!this.autoplay) return this.setState("off:setting");
-
-    // Every slide fetched up front, so each change is instant rather than a
-    // blank frame while the next photo downloads.
-    this.slides().forEach(function (button) {
-      var url = button.dataset.imageUrl || button.dataset.mtcvPhoto;
-
-      if (url) new Image().src = url;
-    });
-
-    // Keyboard focus only. Clicking a thumbnail focuses the button too, and
-    // that focus outlives the mouse leaving — it used to hold the slider still
-    // until the shopper happened to click somewhere else on the page.
-    this.root.addEventListener("focusin", function (event) {
-      if (isKeyboardFocus(event.target)) self.pause("focus", true);
-    });
-    this.root.addEventListener("focusout", function (event) {
-      if (!self.root.contains(event.relatedTarget)) self.pause("focus", false);
-    });
-    document.addEventListener("visibilitychange", function () {
-      self.pause("hidden", document.hidden);
-    });
-
-    this.startAutoplay();
   };
 
   /**
@@ -351,9 +137,7 @@
 
     if (!this.thumbs || !this.showThumbnails) return;
 
-    // Designs go after the customer's own design, if it arrived first, and
-    // before the product photos.
-    var first = this.thumbs.querySelector(".mtcv__thumb:not([data-mtcv-saved])");
+    var first = this.thumbs.firstChild;
 
     this.templates.forEach(function (option, index) {
       var label =
@@ -410,19 +194,25 @@
           );
         }
 
-        self.showSlide(button);
+        // Another view of the design already selected: image only.
+        if (!changingDesign) {
+          self.currentIndex = Number(button.dataset.imageIndex);
+        }
+
+        self.setImage(button.dataset.imageUrl, button.querySelector("img").alt);
+        self.markSelected(button);
         self.syncThumbnails();
-        self.startAutoplay();
 
         return;
       }
 
       // A product photo: change the view only. The design being printed is
       // unaffected, so `this.selected` is deliberately left alone.
-      self.showSlide(button);
-      self.startAutoplay();
+      self.setImage(button.dataset.mtcvPhoto, button.querySelector("img").alt);
+      self.markSelected(button);
     });
 
+    this.removeDuplicatePhotos();
     this.syncThumbnails();
   };
 
@@ -449,8 +239,6 @@
     var seen = {};
 
     queryAll(this.thumbs, ".mtcv__thumb[data-mtcv-photo]").forEach(function (button) {
-      if (button.dataset.mtcvSaved) return;
-
       var url = button.dataset.mtcvPhoto || "";
       var path = url.split("?")[0];
       var file = path.split("/").pop() || "";
@@ -468,13 +256,14 @@
   /**
    * Show the thumbnails that are worth showing.
    *
-   * The strip is a slider: every view of the selected design and every product
-   * photo stays in it, and the one shown large is highlighted rather than
-   * removed — removing it made the tiles shift each time the slide changed.
+   * Whatever is currently shown large is hidden from the strip: a thumbnail of
+   * the image you are already looking at is a dead control. So the strip
+   * carries the OTHER views of the selected design — and the primary reappears
+   * in it as soon as you move to another view, which is what makes it
+   * reachable again.
    *
    * Every other design keeps only its primary, acting as the button that
-   * switches to it. A strip with a single tile is hidden: it would only repeat
-   * the image above it.
+   * switches to it.
    */
   Preview.prototype.syncThumbnails = function syncThumbnails() {
     var self = this;
@@ -490,37 +279,27 @@
         self.selected && mappingId === self.selected.mappingId;
 
       // A product photo has no mapping id; it is always available.
-      var show = !mappingId || isSelectedDesign || index === 0;
+      var show = !mappingId
+        ? true
+        : isSelectedDesign
+          ? index !== self.currentIndex
+          : index === 0;
 
       button.hidden = !show;
 
       if (show) visible += 1;
     });
 
-    this.thumbs.hidden = visible < 2;
+    this.thumbs.hidden = visible === 0;
   };
 
-  /** Highlight one thumbnail, clearing the rest, and keep it in view. */
+  /** Highlight one thumbnail, clearing the rest. */
   Preview.prototype.markSelected = function markSelected(active) {
     if (!this.thumbs) return;
 
     queryAll(this.thumbs, ".mtcv__thumb").forEach(function (button) {
       button.setAttribute("aria-checked", button === active ? "true" : "false");
     });
-
-    // Scroll the strip itself, never the page: scrollIntoView would drag the
-    // whole window to the gallery every time the slide changed.
-    if (active && !this.thumbs.hidden) {
-      var strip = this.thumbs;
-      var left =
-        active.getBoundingClientRect().left -
-        strip.getBoundingClientRect().left +
-        strip.scrollLeft;
-
-      if (left < strip.scrollLeft || left + active.offsetWidth > strip.scrollLeft + strip.clientWidth) {
-        strip.scrollTo({ left: Math.max(0, left - 8), behavior: "smooth" });
-      }
-    }
   };
 
   /**
@@ -554,7 +333,7 @@
     // same theme container and inherits its width and alignment.
     var first =
       this.root.compareDocumentPosition(form) &
-      Node.DOCUMENT_POSITION_FOLLOWING
+        Node.DOCUMENT_POSITION_FOLLOWING
         ? this.root
         : form;
 
@@ -608,7 +387,7 @@
         if (!payload || !payload.ok || !payload.mapping) {
           self.explain(
             "This product has no active Gelato mapping yet. Add one under " +
-              "Product mappings in the MagikToon app."
+            "Product mappings in the MagikToon app."
           );
           return;
         }
@@ -621,23 +400,15 @@
 
         // Build the strip first so the initial selection can highlight in it.
         self.renderThumbnails();
-        if (self.thumbs) self.removeDuplicatePhotos();
         self.select(self.selected.mappingId);
-
-        // The customer's design may have arrived while this request was out;
-        // it stays the image shown first.
-        var saved = self.thumbs && self.thumbs.querySelector("[data-mtcv-saved]");
-        if (saved) self.showSlide(saved);
-
         self.pairWithForm();
         show(self.root);
-        self.setupAutoplay();
       })
       .catch(function (error) {
         console.warn("[magiktoon] template image request failed", error);
         self.explain(
           "The MagikToon app could not be reached. Check the app proxy path " +
-            "matches this block's setting."
+          "matches this block's setting."
         );
       });
 
@@ -649,7 +420,6 @@
       if (self.selected && detail.mappingId === self.selected.mappingId) return;
 
       self.select(detail.mappingId);
-      self.startAutoplay();
     });
 
     // A customer's own design is a truer preview than the blank template.
@@ -658,7 +428,7 @@
 
       if (detail.productId !== self.productId || !detail.previewUrl) return;
 
-      self.addSavedSlide(detail.previewUrl);
+      self.setImage(detail.previewUrl, "Your saved design");
     });
   };
 
