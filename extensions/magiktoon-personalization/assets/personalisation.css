@@ -303,6 +303,13 @@
   font-weight: 700;
 }
 
+.mtc__price-note {
+  color: var(--mtc-muted);
+  font-size: 14px;
+  line-height: 1.5;
+  margin: -4px 0 0;
+}
+
 /* ---------- Rating ---------- */
 
 .mtc__rating {
