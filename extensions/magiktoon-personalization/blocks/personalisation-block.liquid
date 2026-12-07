@@ -89,6 +89,9 @@
             {%- endif -%}
             <span class="mtc__price-now" data-mtc-price>{{ variant.price | money }}</span>
           </p>
+          {%- if block.settings.price_note != blank -%}
+            <p class="mtc__price-note">{{ block.settings.price_note | escape }}</p>
+          {%- endif -%}
         {%- endif -%}
 
         {%- comment -%}
@@ -318,6 +321,13 @@
       "id": "show_price",
       "label": "Show the price",
       "default": true
+    },
+    {
+      "type": "text",
+      "id": "price_note",
+      "label": "Text under the price",
+      "info": "Shown on every product page, directly under the price. Leave empty to hide it.",
+      "default": "Free delivery to US, UK, Australia and more! · Made in 1–2 days, delivered in 3–5 working days"
     },
     {
       "type": "checkbox",
