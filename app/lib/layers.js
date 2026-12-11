@@ -174,6 +174,72 @@ function layerLabel(raw, type) {
 }
 
 /**
+ * Where a layer sits on the PRINT FILE, when that differs from the storefront.
+ *
+ * A layer's own x/y/width/height are fractions of the product photo: the
+ * storefront places the upload box and the design's furniture over that photo.
+ * The print file is a different canvas — the template's print sheet, e.g. a
+ * 204 x 100 mm mug wrap — and the same element sits somewhere else on it. One
+ * set of numbers cannot serve both, so the print position is stored beside the
+ * storefront one and read only by the print-file builder.
+ *
+ * Optional. A layer without it prints from its storefront position, exactly as
+ * before. Only the fields given are kept, so a print override can move a layer
+ * without restyling it, or restyle text without moving it.
+ */
+function normalizePrintPlacement(raw, type) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+
+  const print = {};
+  const has = (key) => raw[key] !== undefined && raw[key] !== null && raw[key] !== "";
+
+  if (has("x")) print.x = toNumber(raw.x, { min: -0.5, max: 1.5, fallback: 0 });
+  if (has("y")) print.y = toNumber(raw.y, { min: -0.5, max: 1.5, fallback: 0 });
+  if (has("width")) print.width = toNumber(raw.width, { min: 0.02, max: 2, fallback: 0.4 });
+  if (has("height")) print.height = toNumber(raw.height, { min: 0.02, max: 2, fallback: 0.4 });
+  if (has("rotation")) print.rotation = toNumber(raw.rotation, { min: -180, max: 180, fallback: 0 });
+
+  if (type === LAYER_TYPES.TEXT && raw.text && typeof raw.text === "object") {
+    const text = {};
+    const t = raw.text;
+
+    if (t.fontFamily && FONT_FAMILIES.includes(toTrimmedString(t.fontFamily))) {
+      text.fontFamily = toTrimmedString(t.fontFamily);
+    }
+    if (t.fontSize !== undefined && t.fontSize !== null && t.fontSize !== "") {
+      text.fontSize = toNumber(t.fontSize, { min: 0.005, max: 0.4, fallback: 0.04 });
+    }
+    if (TEXT_ALIGNMENTS.includes(toTrimmedString(t.align))) text.align = toTrimmedString(t.align);
+    if (FONT_WEIGHTS.includes(toTrimmedString(t.weight))) text.weight = toTrimmedString(t.weight);
+    if (t.lineHeight !== undefined && t.lineHeight !== null && t.lineHeight !== "") {
+      text.lineHeight = toNumber(t.lineHeight, { min: 0.8, max: 3, fallback: 1.2 });
+    }
+    if (/^#[0-9a-f]{3,8}$/i.test(toTrimmedString(t.color))) text.color = toTrimmedString(t.color);
+
+    if (Object.keys(text).length > 0) print.text = text;
+  }
+
+  return Object.keys(print).length > 0 ? print : null;
+}
+
+/**
+ * The layer as the print file should draw it: its print position and styling
+ * where one is stored, its storefront values everywhere else.
+ */
+export function printPlacedLayer(layer) {
+  if (!layer?.print) return layer;
+
+  const { print, ...rest } = layer;
+  const placed = { ...rest, ...print, hasPrintPosition: true };
+
+  if (rest.text || print.text) {
+    placed.text = { ...(rest.text || {}), ...(print.text || {}) };
+  }
+
+  return placed;
+}
+
+/**
  * Normalize one layer.
  *
  * Every field is bounded, because these values are written by an admin form and
@@ -234,6 +300,9 @@ export function normalizeLayer(raw, index = 0) {
       lineHeight: toNumber(raw?.text?.lineHeight, { min: 0.8, max: 3, fallback: 1.2 }),
     };
   }
+
+  const print = normalizePrintPlacement(raw?.print, type);
+  if (print) layer.print = print;
 
   return layer;
 }

@@ -375,7 +375,10 @@ export function toStorefrontMapping(mapping) {
     // and not as a signed URL: a signed URL baked into page source outlives the
     // page it was rendered into, and the key is of no use to the browser.
     layers: normalizeLayers(mapping.layers).map((layer) => {
-      const { imageKey, ...rest } = layer;
+      // `print` is the print-file position, meaningless over the product photo;
+      // kept off the storefront so the customizer receives what it always has.
+      // eslint-disable-next-line no-unused-vars
+      const { imageKey, print, ...rest } = layer;
 
       if (!imageKey) return rest;
 
