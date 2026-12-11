@@ -199,6 +199,13 @@ function normalizePrintPlacement(raw, type) {
   if (has("height")) print.height = toNumber(raw.height, { min: 0.02, max: 2, fallback: 0.4 });
   if (has("rotation")) print.rotation = toNumber(raw.rotation, { min: -180, max: 180, fallback: 0 });
 
+  // Artwork that exists only on the print — a template's logo or laurels that
+  // the storefront does not draw over the product photo. A storage key, never
+  // a URL (NFR-09), exactly like the layer's own `imageKey`.
+  if (type === LAYER_TYPES.IMAGE && toTrimmedString(raw.imageKey)) {
+    print.imageKey = toTrimmedString(raw.imageKey);
+  }
+
   if (type === LAYER_TYPES.TEXT && raw.text && typeof raw.text === "object") {
     const text = {};
     const t = raw.text;

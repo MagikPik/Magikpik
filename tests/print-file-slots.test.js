@@ -330,3 +330,75 @@ test("a slot drawn past the sheet edge is clipped, not an error", async () => {
   assert.equal(result.ok, true, result.error);
   assert.deepEqual(result.artworkSlots, ["Image (L)"]);
 });
+
+// ------------------------------------------------------- print-only artwork
+
+test("print-only artwork is kept on the print position, not the layer", () => {
+  const layer = normalizeLayer({
+    name: "Laurels (fixed)",
+    type: "image",
+    print: { x: 0.3, y: 0.2, width: 0.1, height: 0.3, imageKey: "  printart/laurel.png " },
+  });
+
+  assert.equal(layer.imageKey, "", "the storefront still sees no artwork");
+  assert.equal(layer.print.imageKey, "printart/laurel.png");
+  assert.equal(printPlacedLayer(layer).imageKey, "printart/laurel.png");
+});
+
+test("a text layer cannot carry print-only artwork", () => {
+  const layer = normalizeLayer({ name: "Name", type: "text", print: { x: 0.1, imageKey: "x.png" } });
+
+  assert.equal(layer.print.imageKey, undefined);
+});
+
+test("print-only artwork is drawn at its print position and counted as supplied", async () => {
+  const mapping = wrap({
+    printFileRequirements: "204x100mm",
+    layers: [
+      ...wrap().layers.filter((l) => !/logo/i.test(l.name)),
+      {
+        name: "Black logo (fixed)",
+        type: "image",
+        // No storefront artwork at all: the customer page is unchanged.
+        x: 0.4, y: 0.8, width: 0.2, height: 0.1,
+        print: { x: 0.45, y: 0.8, width: 0.1, height: 0.1, imageKey: "printart/logo.png" },
+      },
+    ],
+  });
+  const geometry = resolvePrintGeometry(mapping);
+  const bw = geometry.width - geometry.safeInset * 2;
+  const bh = geometry.height - geometry.safeInset * 2;
+  const { result, buffer } = await compose(
+    mapping,
+    { PRINT_FILE_SLOTS: "true" },
+    { "printart/logo.png": await solid(GREEN, 50, 50) },
+  );
+
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.fixedLayers, 1);
+  assert.deepEqual(result.unsuppliedLayers, []);
+  assert.ok(
+    isGreen(await pixel(buffer, Math.round(geometry.safeInset + 0.5 * bw), Math.round(geometry.safeInset + 0.85 * bh))),
+  );
+});
+
+test("a layer with print-only artwork is never treated as a photo slot", () => {
+  const slots = artworkSlotLayers(
+    wrap({
+      layers: [
+        { name: "Sticker", type: "image", print: { x: 0, y: 0, width: 0.2, height: 0.2, imageKey: "s.png" } },
+      ],
+    }),
+  );
+
+  assert.deepEqual(slots, []);
+});
+
+test("the storefront payload still strips print-only artwork with the rest of `print`", async () => {
+  const { normalizeLayers: n } = await import("../app/lib/layers.js");
+  const [layer] = n([{ name: "Logo (fixed)", type: "image", print: { imageKey: "k.png", x: 0, y: 0, width: 0.1, height: 0.1 } }]);
+  // eslint-disable-next-line no-unused-vars
+  const { imageKey, print, ...rest } = layer; // what mappings.server.js sends
+
+  assert.equal(JSON.stringify(rest).includes("k.png"), false);
+});
