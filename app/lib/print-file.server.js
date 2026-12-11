@@ -40,6 +40,7 @@ import {
   fixedImageLayers,
   isFixedGelatoName,
   normalizeLayers,
+  printPlacedLayer,
 } from "./layers.js";
 import { toTrimmedString } from "./normalize.js";
 import { hasPrintArea, resolvePrintGeometry } from "./print-geometry.js";
@@ -123,19 +124,47 @@ export function artworkSlotsEnabled(env = process.env) {
  * slots the customer saw it in: every image layer without artwork of its own,
  * except the design's furniture — anything marked "(fixed)", a logo, barcode,
  * lens or laurel, and the background.
+ *
+ * Only a slot with a PRINT position counts. A layer's own position is where the
+ * upload box sits over the product photo on the storefront, not where the photo
+ * goes on the print sheet; printing from it would place the artwork somewhere
+ * no one chose. A design whose slots have no print position keeps the old
+ * full-sheet behaviour until one is set.
+ *
+ * Returned already placed for print (see `printPlacedLayer`).
  */
 export function artworkSlotLayers(mapping) {
   const backgroundName = toTrimmedString(mapping?.backgroundPlaceholderName);
 
-  return normalizeLayers(mapping?.layers).filter(
-    (layer) =>
-      layer.type === LAYER_TYPES.IMAGE &&
-      !toTrimmedString(layer.imageKey) &&
-      !isFixedGelatoName(layer.name) &&
-      !/bar\s*code|barcode|logo|lens|laurel/i.test(layer.name) &&
-      !/background|edge-to-edge/i.test(layer.name) &&
-      layer.name !== backgroundName,
+  return normalizeLayers(mapping?.layers)
+    .filter(
+      (layer) =>
+        layer.type === LAYER_TYPES.IMAGE &&
+        !toTrimmedString(layer.imageKey) &&
+        !isFixedGelatoName(layer.name) &&
+        !/bar\s*code|barcode|logo|lens|laurel/i.test(layer.name) &&
+        !/background|edge-to-edge/i.test(layer.name) &&
+        layer.name !== backgroundName &&
+        hasFullPrintBox(layer),
+    )
+    .map(printPlacedLayer);
+}
+
+function hasFullPrintBox(layer) {
+  const print = layer?.print;
+
+  return Boolean(
+    print &&
+      ["x", "y", "width", "height"].every((key) => Number.isFinite(print[key])),
   );
+}
+
+/** The design with every layer moved to its print position, where it has one. */
+function forPrint(mapping) {
+  return {
+    ...mapping,
+    layers: normalizeLayers(mapping?.layers).map(printPlacedLayer),
+  };
 }
 
 /**
@@ -366,6 +395,10 @@ export async function composePrintFile(
 
   const { width, height } = geometry;
 
+  // Layers at their print-sheet positions where the design stores them, and at
+  // their storefront positions otherwise — the latter is the old behaviour.
+  const printMapping = forPrint(mapping);
+
   let artwork = artworkBuffer;
 
   if (!artwork) {
@@ -454,7 +487,7 @@ export async function composePrintFile(
 
     const missingLayers = [];
 
-    for (const layer of fixedImageLayers(mapping?.layers)) {
+    for (const layer of fixedImageLayers(printMapping.layers)) {
       let artwork = null;
 
       try {
@@ -502,7 +535,7 @@ export async function composePrintFile(
     const substitutedFonts = availability
       ? [
           ...new Set(
-            normalizeLayers(mapping?.layers)
+            normalizeLayers(printMapping.layers)
               .filter(
                 (layer) =>
                   layer.type === LAYER_TYPES.TEXT &&
@@ -514,7 +547,7 @@ export async function composePrintFile(
       : [];
 
     if (withText) {
-      const svg = buildTextOverlaySvg(mapping, textValues, geometry);
+      const svg = buildTextOverlaySvg(printMapping, textValues, geometry);
 
       if (svg) layers.push({ input: Buffer.from(svg), top: 0, left: 0 });
     }
@@ -579,7 +612,7 @@ export async function composePrintFile(
       geometry,
       hasBackground: Boolean(background),
       artworkSlots: slots.map((slot) => slot.name),
-      fixedLayers: fixedImageLayers(mapping?.layers).length - missingLayers.length,
+      fixedLayers: fixedImageLayers(printMapping.layers).length - missingLayers.length,
       missingLayers,
       unsuppliedLayers: unsupplied,
       complete: unsupplied.length === 0 && missingLayers.length === 0,
