@@ -141,6 +141,7 @@ export function artworkSlotLayers(mapping) {
       (layer) =>
         layer.type === LAYER_TYPES.IMAGE &&
         !toTrimmedString(layer.imageKey) &&
+        !toTrimmedString(layer.print?.imageKey) &&
         !isFixedGelatoName(layer.name) &&
         !/bar\s*code|barcode|logo|lens|laurel/i.test(layer.name) &&
         !/background|edge-to-edge/i.test(layer.name) &&
@@ -591,7 +592,8 @@ export async function composePrintFile(
     // A photo slot the artwork was just printed into is supplied, even though
     // the generic rule only counts one upload slot per design.
     const filledSlots = new Set(slots.map((slot) => slot.name));
-    const unsupplied = unsuppliedImageLayers(mapping?.layers)
+    // Read at print positions, so print-only artwork counts as supplied.
+    const unsupplied = unsuppliedImageLayers(printMapping.layers)
       .filter((layer) => !filledSlots.has(layer.name))
       .map((layer) => layer.label || layer.name);
 
