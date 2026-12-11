@@ -35,7 +35,12 @@ import { fontAvailability, primaryFamily } from "./fonts.server.js";
 
 import sharpDefault from "sharp";
 
-import { LAYER_TYPES, fixedImageLayers, normalizeLayers } from "./layers.js";
+import {
+  LAYER_TYPES,
+  fixedImageLayers,
+  isFixedGelatoName,
+  normalizeLayers,
+} from "./layers.js";
 import { toTrimmedString } from "./normalize.js";
 import { hasPrintArea, resolvePrintGeometry } from "./print-geometry.js";
 import { unsuppliedImageLayers } from "./print-readiness.js";
@@ -91,6 +96,107 @@ export function generationTextCompositingEnabled(env = process.env) {
   return (
     toTrimmedString(env?.GENERATION_COMPOSITE_TEXT).toLowerCase() === "true"
   );
+}
+
+/**
+ * Should the artwork go into the design's photo slots rather than over the
+ * whole sheet?
+ *
+ * Without it, a portrait artwork is stretched across a landscape mug wrap and
+ * Gelato prints only its middle band — measured on a live order, where the
+ * title and the top of the head were cut away. With it, the artwork is placed
+ * exactly where the approved mockup placed it.
+ *
+ * Off unless explicitly enabled, because it relies on each design's photo-slot
+ * layers being positioned for print. A design still on seeded default positions
+ * would otherwise change shape the moment this shipped.
+ */
+export function artworkSlotsEnabled(env = process.env) {
+  return toTrimmedString(env?.PRINT_FILE_SLOTS).toLowerCase() === "true";
+}
+
+/**
+ * The layers the customer's artwork is printed into.
+ *
+ * The same rule the mockup uses to choose which Gelato placeholders to fill
+ * (`buildImagePlaceholders`), so the print carries the artwork in exactly the
+ * slots the customer saw it in: every image layer without artwork of its own,
+ * except the design's furniture — anything marked "(fixed)", a logo, barcode,
+ * lens or laurel, and the background.
+ */
+export function artworkSlotLayers(mapping) {
+  const backgroundName = toTrimmedString(mapping?.backgroundPlaceholderName);
+
+  return normalizeLayers(mapping?.layers).filter(
+    (layer) =>
+      layer.type === LAYER_TYPES.IMAGE &&
+      !toTrimmedString(layer.imageKey) &&
+      !isFixedGelatoName(layer.name) &&
+      !/bar\s*code|barcode|logo|lens|laurel/i.test(layer.name) &&
+      !/background|edge-to-edge/i.test(layer.name) &&
+      layer.name !== backgroundName,
+  );
+}
+
+/**
+ * Artwork cover-fitted into one slot, clipped to the sheet.
+ *
+ * Cover, because the mockup fills each placeholder with `fitMethod: "slice"`:
+ * the slot is always full, and what overflows is cropped, as in the preview.
+ *
+ * Clipped by hand because sharp refuses an overlay that reaches past the base
+ * image, and a slot drawn to bleed off the edge legitimately does.
+ */
+async function slotOverlay(sharp, artwork, layer, box, safeInset, sheet) {
+  const slotWidth = Math.max(1, Math.round(layer.width * box.width));
+  const slotHeight = Math.max(1, Math.round(layer.height * box.height));
+
+  let rendered = sharp(artwork).resize(slotWidth, slotHeight, { fit: "cover" });
+
+  if (layer.rotation) {
+    rendered = rendered.rotate(layer.rotation, {
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    });
+  }
+
+  let input = await rendered.png().toBuffer();
+  const meta = await sharp(input).metadata();
+
+  // Rotation grows the bounding box; keep the slot's centre where it was.
+  let left = Math.round(
+    safeInset + layer.x * box.width - (meta.width - slotWidth) / 2,
+  );
+  let top = Math.round(
+    safeInset + layer.y * box.height - (meta.height - slotHeight) / 2,
+  );
+
+  const cropLeft = Math.max(0, -left);
+  const cropTop = Math.max(0, -top);
+  const visibleWidth = Math.min(meta.width - cropLeft, sheet.width - Math.max(0, left));
+  const visibleHeight = Math.min(meta.height - cropTop, sheet.height - Math.max(0, top));
+
+  if (visibleWidth <= 0 || visibleHeight <= 0) return null;
+
+  if (
+    cropLeft > 0 ||
+    cropTop > 0 ||
+    visibleWidth < meta.width ||
+    visibleHeight < meta.height
+  ) {
+    input = await sharp(input)
+      .extract({
+        left: cropLeft,
+        top: cropTop,
+        width: visibleWidth,
+        height: visibleHeight,
+      })
+      .toBuffer();
+  }
+
+  left = Math.max(0, left);
+  top = Math.max(0, top);
+
+  return { input, left, top };
 }
 
 function escapeXml(value) {
@@ -308,24 +414,43 @@ export async function composePrintFile(
       });
     }
 
-    layers.push({
-      input: await sharp(artwork).resize(width, height, { fit: "cover" }).toBuffer(),
-      top: 0,
-      left: 0,
-    });
+    // Positioned against the same safe box as text, so slots, fixed layers and
+    // text all agree with one another.
+    const box = {
+      width: Math.max(1, width - geometry.safeInset * 2),
+      height: Math.max(1, height - geometry.safeInset * 2),
+    };
+
+    const slots = artworkSlotsEnabled(env) ? artworkSlotLayers(mapping) : [];
+
+    if (slots.length > 0) {
+      for (const slot of slots) {
+        const overlay = await slotOverlay(
+          sharp,
+          artwork,
+          slot,
+          box,
+          geometry.safeInset,
+          { width, height },
+        );
+
+        if (overlay) layers.push(overlay);
+      }
+    } else {
+      layers.push({
+        input: await sharp(artwork).resize(width, height, { fit: "cover" }).toBuffer(),
+        top: 0,
+        left: 0,
+      });
+    }
 
     // Fixed image layers sit OVER the artwork: a logo, a barcode or a block of
     // set wording is part of the design, not something the customer's photo
     // should cover. Painted in the stack order the merchant arranged.
     //
-    // Positioned against the same safe box as text, so the two agree. A layer
-    // whose artwork cannot be read is recorded and skipped rather than failing
-    // the order — an incomplete print is bad, no print at all is worse, and
-    // either way the reason is on the record.
-    const box = {
-      width: Math.max(1, width - geometry.safeInset * 2),
-      height: Math.max(1, height - geometry.safeInset * 2),
-    };
+    // A layer whose artwork cannot be read is recorded and skipped rather than
+    // failing the order — an incomplete print is bad, no print at all is worse,
+    // and either way the reason is on the record.
 
     const missingLayers = [];
 
@@ -430,9 +555,12 @@ export async function composePrintFile(
     // still produced — a mug printed without its barcode graphic beats an order
     // that never ships — but an incomplete print must never leave here looking
     // like a complete one.
-    const unsupplied = unsuppliedImageLayers(mapping?.layers).map(
-      (layer) => layer.label || layer.name,
-    );
+    // A photo slot the artwork was just printed into is supplied, even though
+    // the generic rule only counts one upload slot per design.
+    const filledSlots = new Set(slots.map((slot) => slot.name));
+    const unsupplied = unsuppliedImageLayers(mapping?.layers)
+      .filter((layer) => !filledSlots.has(layer.name))
+      .map((layer) => layer.label || layer.name);
 
     if (unsupplied.length > 0) {
       console.warn(
@@ -450,6 +578,7 @@ export async function composePrintFile(
       bytes: buffer.length,
       geometry,
       hasBackground: Boolean(background),
+      artworkSlots: slots.map((slot) => slot.name),
       fixedLayers: fixedImageLayers(mapping?.layers).length - missingLayers.length,
       missingLayers,
       unsuppliedLayers: unsupplied,
