@@ -401,6 +401,79 @@ test("Gelato's own reason is carried through for the log", async () => {
   assert.equal(result.detail, "Could not download file");
 });
 
+/**
+ * Gelato can finish a product without ever drawing it.
+ *
+ * Measured against the live API on the "Fashion Icon Magazine Cover" mug:
+ * changing its Name text sends the product to `active` in under a minute with
+ * an empty gallery, and it stays empty — six tries out of six, where the same
+ * template with its own wording renders in forty seconds. Gelato reports no
+ * error, so the loop used to poll the full five minutes and then call it a
+ * timeout, which is both slow and the wrong thing to go looking for.
+ */
+function finishedEmptyGelato() {
+  const calls = [];
+
+  return {
+    calls,
+    request: async (path, options = {}) => {
+      calls.push({ path, method: options.method || "GET" });
+
+      if (path.startsWith("/templates/")) return TEMPLATE;
+      if (path.includes(":create-from-template")) return { id: "prod_1", previewUrl: "" };
+      if (options.method === "DELETE") return {};
+
+      return { previewUrl: "", status: "active", productImages: [] };
+    },
+  };
+}
+
+test("a product Gelato finishes without any mockup ends the wait early", async () => {
+  const gelato = finishedEmptyGelato();
+
+  const result = await renderGelatoMockup(
+    { shop: "demo.myshopify.com", mapping: MAPPING, artworkUrl: ARTWORK },
+    deps(gelato, { timeoutMs: 300000 }),
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "PREVIEW_FAILED");
+  assert.doesNotMatch(result.error, /too long/, "this was not a timeout");
+  assert.match(result.detail, /active/);
+  assert.match(result.detail, /no mockup/);
+  assert.ok(result.durationMs < 120000, `gave up after ${result.durationMs}ms`);
+  assert.equal(gelato.calls.filter((call) => call.method === "DELETE").length, 1);
+});
+
+test("a finished product is still given a moment for its first mockup", async () => {
+  // `active` a poll or two before the gallery fills is not the fault above.
+  const calls = [];
+  let polls = 0;
+  const gelato = {
+    calls,
+    request: async (path, options = {}) => {
+      calls.push({ path, method: options.method || "GET" });
+
+      if (path.startsWith("/templates/")) return TEMPLATE;
+      if (path.includes(":create-from-template")) return { id: "prod_1", previewUrl: "" };
+      if (options.method === "DELETE") return {};
+
+      polls += 1;
+
+      return polls >= 5
+        ? { previewUrl: "https://gelato.example.com/preview.jpg", status: "active" }
+        : { previewUrl: "", status: "active", productImages: [] };
+    },
+  };
+
+  const result = await renderGelatoMockup(
+    { shop: "demo.myshopify.com", mapping: MAPPING, artworkUrl: ARTWORK },
+    deps(gelato, { timeoutMs: 300000 }),
+  );
+
+  assert.equal(result.ok, true);
+});
+
 test("the throwaway product is still deleted when publishing fails", async () => {
   const gelato = failingGelato();
 
