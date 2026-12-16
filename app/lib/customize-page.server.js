@@ -3484,8 +3484,7 @@ export function renderCustomizePage({
               <h3 class="mtcp__step-title">Step 2. Add Your Text</h3>
 
               <p class="mtcp__help">
-                These are the text areas this design allows you to change. Leave
-                one as it is to print the wording shown.
+                These are the text areas this design allows you to change.
               </p>
 
               ${textAreas
