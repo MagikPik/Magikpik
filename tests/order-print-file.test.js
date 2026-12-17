@@ -169,26 +169,58 @@ test("a submitted order publishes the print file that was sent", async () => {
   const record = await heldRow(prisma);
   const published = [];
 
+  const sent = [];
+
   await submitClaimedItems({
     shop: "s",
     order: { id: "1" },
     records: [record],
+    baseUrl: "https://magikpik.example.com",
     deps: {
       prisma,
-      createGelatoOrder: async () => ({ gelatoOrderId: "g1", status: "created", raw: {} }),
+      createGelatoOrder: async (payload) => {
+        sent.push(payload);
+        return { gelatoOrderId: "g1", status: "created", raw: {} };
+      },
       publishPrintFile: async (args) => published.push(args),
     },
   });
 
-  assert.deepEqual(published, [
-    {
-      shopifyOrderId: "1",
-      items: [
-        {
-          printFileUrl: "https://app.test/uploads/printfiles/s/p.png?sig=a",
-          gelatoOrderId: "g1",
+  // The link shown on the order is the one Gelato was given: freshly signed
+  // against the current host, not the one stored at checkout.
+  const [{ shopifyOrderId, items }] = published;
+  assert.equal(shopifyOrderId, "1");
+  assert.equal(items.length, 1);
+  assert.equal(items[0].gelatoOrderId, "g1");
+  assert.match(
+    items[0].printFileUrl,
+    /^https:\/\/magikpik\.example\.com\/uploads\/printfiles\/s\/p\.png\?exp=\d+&sig=/,
+  );
+  assert.equal(items[0].printFileUrl, sent[0].items[0].files[0].url);
+});
+
+test("an earlier print file on the order is kept, not overwritten", async () => {
+  const admin = fakeAdmin({
+    OrderNote: {
+      data: {
+        order: {
+          note: null,
+          metafield: {
+            value: JSON.stringify(["https://x/a.png?exp=1&sig=old", "https://x/b.png?exp=1"]),
+          },
         },
-      ],
+      },
     },
+  });
+
+  await publishPrintFile(admin, {
+    shopifyOrderId: "1",
+    items: [{ printFileUrl: "https://x/b.png?exp=2&sig=new", gelatoOrderId: "g2" }],
+  });
+
+  const set = admin.calls.find((call) => call.name === "SetPrintFiles");
+  assert.deepEqual(JSON.parse(set.variables.metafields[0].value), [
+    "https://x/a.png?exp=1&sig=old",
+    "https://x/b.png?exp=2&sig=new",
   ]);
 });

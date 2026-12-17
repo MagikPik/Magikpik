@@ -43,6 +43,7 @@ import {
   fulfillmentTone,
   isAwaitingReview,
   isRetryable,
+  describeHeld,
 } from "../lib/fulfillment-status";
 
 async function loadOrderForFulfillment(admin, shopifyOrderId) {
@@ -348,7 +349,8 @@ export async function action({ request }) {
         ok: true,
         message:
           `Approved ${result.approved} item${result.approved === 1 ? "" : "s"}: ` +
-          `${result.submitted} sent to Gelato, ${result.failed} failed.`,
+          `${result.submitted} sent to Gelato, ${result.failed} failed.` +
+          describeHeld(result.held),
       });
     } catch (error) {
       console.error("[orders] approve action failed:", error);
@@ -418,7 +420,8 @@ export async function action({ request }) {
       ok: true,
       message:
         `Retried ${result.retried} item${result.retried === 1 ? "" : "s"}: ` +
-        `${result.submitted} submitted, ${result.failed} still failing.`,
+        `${result.submitted} submitted, ${result.failed} still failing.` +
+        describeHeld(result.held),
     });
   } catch (error) {
     console.error("[orders] retry action failed:", error);

@@ -181,6 +181,21 @@ export async function ensurePrintFile({ shop, record, baseUrl, deps }) {
   const target = { ...(record?.requestPayload?.target || {}) };
 
   if (toTrimmedString(target.printFileKey)) {
+    // Re-signed for this submission: the link stored at checkout may have
+    // expired in review, or point at a host the app no longer runs on.
+    try {
+      target.artworkUrl = buildSignedAssetUrl(target.printFileKey, {
+        ttlMs: FULFILMENT_TTL_MS,
+        baseUrl,
+        requireAbsolute: true,
+      });
+    } catch (error) {
+      console.error(
+        "[fulfillment] print file could not be re-signed:",
+        error.message,
+      );
+    }
+
     return { ok: true, target };
   }
 
@@ -416,32 +431,62 @@ export async function submitClaimedItems({
   let failed = 0;
   let held = 0;
 
-  const compositing = printFileCompositingEnabled();
+  if (printFileCompositingEnabled()) {
+    const results = [];
 
-  for (const record of rows) {
-    const payload = record?.requestPayload || {};
-    let target = payload.target || {};
+    for (const record of rows) {
+      let ensured;
 
-    if (compositing) {
-      const ensured = await ensurePrintFile({ shop, record, baseUrl, deps });
+      try {
+        ensured = await ensurePrintFile({ shop, record, baseUrl, deps });
+      } catch (error) {
+        // A storage or database error must not leave the row in limbo.
+        ensured = {
+          ok: false,
+          error: `The print file could not be built: ${error.message}`,
+        };
+      }
 
-      if (!ensured.ok) {
-        // Back to review with the reason, rather than printing the bare photo.
-        held += 1;
+      results.push({ record, ensured });
+    }
 
+    const blocked = results.find(({ ensured }) => !ensured.ok);
+
+    if (blocked) {
+      // The whole order goes back to review, not just the broken item: one
+      // Shopify order must stay one Gelato order, and printing the bare photo
+      // is never the fallback.
+      for (const { record, ensured } of results) {
         await prisma.gelatoOrderItem.update({
           where: { id: record.id },
           data: {
             status: FULFILLMENT_STATUS.pendingReview,
-            lastError: ensured.error,
+            lastError: ensured.ok
+              ? `Waiting for another item in this order: ${blocked.ensured.error}`
+              : ensured.error,
+            ...(ensured.ok
+              ? {
+                  requestPayload: {
+                    ...(record.requestPayload || {}),
+                    target: ensured.target,
+                  },
+                }
+              : {}),
           },
         });
-
-        continue;
       }
 
-      target = ensured.target;
+      return { submitted: 0, failed: 0, held: rows.length, gelatoOrderId: "" };
     }
+
+    for (const { record, ensured } of results) {
+      targets.set(record.id, ensured.target);
+    }
+  }
+
+  for (const record of rows) {
+    const payload = record?.requestPayload || {};
+    const target = targets.get(record.id) || payload.target || {};
 
     targets.set(record.id, target);
 
@@ -845,6 +890,7 @@ export async function retryOrderItems(
 
   let submitted = 0;
   let failed = 0;
+  let held = 0;
 
   for (const [orderId, orderRecords] of byOrder) {
     const loadedOrder = deps.loadShopifyOrder
@@ -861,9 +907,10 @@ export async function retryOrderItems(
 
     submitted += result.submitted;
     failed += result.failed;
+    held += result.held || 0;
   }
 
-  return { ok: true, retried: records.length, submitted, failed };
+  return { ok: true, retried: records.length, submitted, failed, held };
 }
 
 /** Fulfillment rows for the admin screen, newest first. */

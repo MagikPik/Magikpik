@@ -50,6 +50,37 @@ export function appendNoteLines(existingNote, items) {
   return note ? `${note}\n\n${lines.join("\n")}` : lines.join("\n");
 }
 
+/** A link without its signature, so a re-signed link matches the old one. */
+function urlPath(url) {
+  return toTrimmedString(url).split("?")[0];
+}
+
+/**
+ * The order's print-file links after adding `urls`.
+ *
+ * Keeps links from earlier submissions of the same order (an order whose items
+ * went to Gelato at different times), and replaces a link whose file is sent
+ * again with its newly signed version.
+ */
+function mergePrintFileUrls(existingValue, urls) {
+  let existing = [];
+
+  try {
+    existing = asArray(JSON.parse(existingValue || "[]"));
+  } catch {
+    existing = [];
+  }
+
+  const fresh = new Map(urls.map((url) => [urlPath(url), url]));
+  const merged = existing.map((url) => fresh.get(urlPath(url)) || url);
+
+  for (const url of urls) {
+    if (!merged.some((value) => urlPath(value) === urlPath(url))) merged.push(url);
+  }
+
+  return merged;
+}
+
 async function run(admin, query, variables) {
   const response = await admin.graphql(query, { variables });
   const body = await response.json();
@@ -122,7 +153,10 @@ export async function publishPrintFile(admin, { shopifyOrderId, items }) {
       admin,
       `#graphql
         query OrderNote($id: ID!) {
-          order(id: $id) { note }
+          order(id: $id) {
+            note
+            metafield(namespace: "magikpik", key: "print_files") { value }
+          }
         }`,
       { id: ownerId },
     );
@@ -162,7 +196,12 @@ export async function publishPrintFile(admin, { shopifyOrderId, items }) {
             namespace: PRINT_FILE_METAFIELD.namespace,
             key: PRINT_FILE_METAFIELD.key,
             type: PRINT_FILE_METAFIELD.type,
-            value: JSON.stringify(list.map((item) => item.printFileUrl)),
+            value: JSON.stringify(
+              mergePrintFileUrls(
+                current?.order?.metafield?.value,
+                list.map((item) => item.printFileUrl),
+              ),
+            ),
           },
         ],
       },

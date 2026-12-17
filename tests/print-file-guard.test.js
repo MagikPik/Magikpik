@@ -206,3 +206,113 @@ test("ensurePrintFile leaves an already-built target alone", async () => {
     assert.equal(deps.composeCalls, 0);
   });
 });
+
+test("ensurePrintFile re-signs an existing print file against the current host", async () => {
+  await withCompositing("true", async () => {
+    const deps = makeDeps({ orderReviewEnabled: true, composeResults: [COMPOSED] });
+
+    const result = await ensurePrintFile({
+      shop: SHOP,
+      record: {
+        customizationId: "cust_1",
+        requestPayload: {
+          target: {
+            printFileKey: "printfiles/s/old.png",
+            artworkUrl: "https://old-host.example.com/uploads/printfiles/s/old.png?exp=1&sig=x",
+          },
+        },
+      },
+      baseUrl: "https://magikpik.example.com",
+      deps,
+    });
+
+    assert.equal(result.ok, true);
+    assert.match(
+      result.target.artworkUrl,
+      /^https:\/\/magikpik\.example\.com\/uploads\/printfiles\/s\/old\.png\?exp=\d+&sig=/,
+    );
+  });
+});
+
+function twoItemOrder(id = 7101) {
+  const base = order(id);
+  const second = { ...base.line_items[0], id: 9102 };
+  second.properties = Object.entries(
+    buildLineItemProperties({ ...CUSTOMIZATION, id: "cust_2" }),
+  ).map(([name, value]) => ({ name, value }));
+  return { ...base, line_items: [base.line_items[0], second] };
+}
+
+test("one held item holds the whole order, so it still becomes one Gelato order", async () => {
+  await withCompositing("true", async () => {
+    const deps = makeDeps({
+      orderReviewEnabled: false,
+      composeResults: [COMPOSED, NO_PRINT_AREA],
+    });
+    deps.prisma = createFakePrisma({
+      customizations: [CUSTOMIZATION, { ...CUSTOMIZATION, id: "cust_2" }],
+    });
+
+    await processOrderCreated({ shop: SHOP, order: twoItemOrder(), baseUrl: BASE_URL }, deps);
+
+    assert.equal(deps.calls.length, 0);
+    const rows = await deps.prisma.gelatoOrderItem.findMany({ where: { shop: SHOP } });
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.equal(row.status, FULFILLMENT_STATUS.pendingReview);
+      assert.ok(row.lastError);
+    }
+  });
+});
+
+test("a storage error while rebuilding returns the item to review, not stuck", async () => {
+  await withCompositing("true", async () => {
+    const deps = makeDeps({ orderReviewEnabled: true, composeResults: [NO_PRINT_AREA] });
+
+    await processOrderCreated({ shop: SHOP, order: order(), baseUrl: BASE_URL }, deps);
+    deps.composePrintFile = async () => {
+      throw new Error("disk full");
+    };
+
+    const result = await approveOrderItems(
+      { shop: SHOP, shopifyOrderId: "7001", baseUrl: BASE_URL },
+      deps,
+    );
+
+    assert.equal(result.held, 1);
+    const row = await onlyRow(deps);
+    assert.equal(row.status, FULFILLMENT_STATUS.pendingReview);
+    assert.match(row.lastError, /disk full/);
+  });
+});
+
+test("retry reports items sent back to review", async () => {
+  await withCompositing("true", async () => {
+    const { retryOrderItems } = await import("../app/lib/fulfillment.server.js");
+    const deps = makeDeps({ orderReviewEnabled: true, composeResults: [NO_PRINT_AREA] });
+
+    await processOrderCreated({ shop: SHOP, order: order(), baseUrl: BASE_URL }, deps);
+    await deps.prisma.gelatoOrderItem.updateMany({
+      where: { shop: SHOP },
+      data: { status: FULFILLMENT_STATUS.failed },
+    });
+
+    const result = await retryOrderItems({ shop: SHOP, baseUrl: BASE_URL }, deps);
+
+    assert.equal(result.held, 1);
+  });
+});
+
+test("describeHeld tells the merchant when items went back to review", async () => {
+  const { describeHeld } = await import("../app/lib/fulfillment-status.js");
+
+  assert.equal(describeHeld(0), "");
+  assert.equal(
+    describeHeld(1),
+    " 1 item went back to review: its print file could not be built. The reason is shown on the item.",
+  );
+  assert.equal(
+    describeHeld(2),
+    " 2 items went back to review: their print files could not be built. The reason is shown on each item.",
+  );
+});
