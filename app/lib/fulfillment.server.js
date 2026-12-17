@@ -918,7 +918,17 @@ export async function listGelatoOrderItems(shop, { take = 100, baseUrl } = {}) {
       record.previewUrl || record.customization?.previewUrl,
       baseUrl,
     ),
+    // The file Gelato prints, so the merchant can check it against the preview.
+    printFileUrl: printFileUrlFor(record, baseUrl),
   }));
+}
+
+/**
+ * A fresh link to the composed print file a row was (or will be) sent with,
+ * or "" when no print file has been built for it.
+ */
+export function printFileUrlFor(record, baseUrl) {
+  return freshAssetUrl(record?.requestPayload?.target?.printFileKey, "", baseUrl);
 }
 
 /**

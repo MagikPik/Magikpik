@@ -17,6 +17,7 @@ const {
   buildOrderReferenceId,
   MAX_FULFILLMENT_ATTEMPTS,
   freshAssetUrl,
+  printFileUrlFor,
 } = await import("../app/lib/fulfillment.server.js");
 
 const SHOP = "magiktoon-demo.myshopify.com";
@@ -667,4 +668,20 @@ test("a key that cannot be signed falls back rather than blanking the row", () =
       process.env.ARTWORK_SIGNING_SECRET = secret;
     }
   }
+});
+
+test("printFileUrlFor signs the stored print-file key", () => {
+  process.env.ARTWORK_SIGNING_SECRET =
+    process.env.ARTWORK_SIGNING_SECRET || "test-signing-secret";
+
+  const url = printFileUrlFor(
+    { requestPayload: { target: { printFileKey: "printfiles/shop/p.png" } } },
+    "https://live.example.com",
+  );
+
+  assert.match(url, /^https:\/\/live\.example\.com\/uploads\/printfiles\/shop\/p\.png\?/);
+  assert.match(url, /sig=/);
+
+  assert.equal(printFileUrlFor({ requestPayload: { target: {} } }, "https://x"), "");
+  assert.equal(printFileUrlFor({}, "https://x"), "");
 });

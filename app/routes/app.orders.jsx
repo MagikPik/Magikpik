@@ -15,6 +15,7 @@ import {
   Modal,
   Tabs,
   TextField,
+  Link,
 } from "@shopify/polaris";
 import { ImageIcon, MaximizeIcon, ExternalIcon } from "@shopify/polaris-icons";
 import { useEffect, useState } from "react";
@@ -258,6 +259,7 @@ export async function loader({ request }) {
           lastError: item.lastError,
           artworkUrl: item.artworkUrl,
           previewUrl: item.previewUrl,
+          printFileUrl: item.printFileUrl,
           shopifyLineItemId: item.shopifyLineItemId,
           productMapping: item.productMapping,
           configSnapshot: item.configSnapshot,
@@ -868,6 +870,15 @@ export default function GelatoOrders() {
                         {item.lastError ? (
                           <Text as="p" tone="critical">
                             {item.lastError}
+                          </Text>
+                        ) : null}
+
+                        {/* The exact file Gelato prints, to check against the preview. */}
+                        {item.printFileUrl ? (
+                          <Text as="p">
+                            <Link url={item.printFileUrl} target="_blank">
+                              Print file
+                            </Link>
                           </Text>
                         ) : null}
 
