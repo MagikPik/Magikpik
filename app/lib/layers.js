@@ -85,6 +85,8 @@ export const WEB_FONT_FAMILIES = [
   { family: "Playfair Display", stack: "'Playfair Display', Georgia, serif" },
   { family: "Lora", stack: "'Lora', Georgia, 'Times New Roman', serif" },
   { family: "Dancing Script", stack: "'Dancing Script', 'Brush Script MT', cursive" },
+  // The engraved capitals of the World's Best award templates in Gelato.
+  { family: "Cinzel", stack: "'Cinzel', Georgia, serif" },
 ];
 
 export const FONT_FAMILIES = [

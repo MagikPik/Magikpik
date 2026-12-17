@@ -207,3 +207,16 @@ test("a text field Gelato named generically keeps the title saved for it", () =>
 
   assert.equal(layers[0].label, "Your name");
 });
+
+test("the Award mug's Cinzel capitals survive as a print font", () => {
+  // Gelato's World's Best templates set "World's Best", the award and the name
+  // in Cinzel. A stack the list does not know is dropped to Helvetica.
+  const layer = normalizeLayer({
+    type: "text",
+    name: "Name",
+    print: { x: 0.35, y: 0.62, text: { fontFamily: "'Cinzel', Georgia, serif", weight: "bold" } },
+  });
+
+  assert.equal(layer.print.text.fontFamily, "'Cinzel', Georgia, serif");
+  assert.equal(FONT_FAMILIES.includes("'Cinzel', Georgia, serif"), true);
+});
