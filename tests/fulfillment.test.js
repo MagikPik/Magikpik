@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 
 process.env.GELATO_API_KEY = process.env.GELATO_API_KEY || "test-key";
 process.env.GELATO_STORE_ID = process.env.GELATO_STORE_ID || "test-store";
+// These tests cover order routing with the raw artwork. The Prisma client loads
+// the local .env, which may switch print-file compositing on; that path has
+// its own tests in print-file-guard.test.js.
+process.env.PRINT_FILE_COMPOSITE = "false";
 
 import { createFakePrisma } from "./helpers/fake-prisma.js";
 import { buildLineItemProperties } from "../app/lib/customization-properties.js";
@@ -13,6 +17,7 @@ const {
   buildOrderReferenceId,
   MAX_FULFILLMENT_ATTEMPTS,
   freshAssetUrl,
+  printFileUrlFor,
 } = await import("../app/lib/fulfillment.server.js");
 
 const SHOP = "magiktoon-demo.myshopify.com";
@@ -663,4 +668,20 @@ test("a key that cannot be signed falls back rather than blanking the row", () =
       process.env.ARTWORK_SIGNING_SECRET = secret;
     }
   }
+});
+
+test("printFileUrlFor signs the stored print-file key", () => {
+  process.env.ARTWORK_SIGNING_SECRET =
+    process.env.ARTWORK_SIGNING_SECRET || "test-signing-secret";
+
+  const url = printFileUrlFor(
+    { requestPayload: { target: { printFileKey: "printfiles/shop/p.png" } } },
+    "https://live.example.com",
+  );
+
+  assert.match(url, /^https:\/\/live\.example\.com\/uploads\/printfiles\/shop\/p\.png\?/);
+  assert.match(url, /sig=/);
+
+  assert.equal(printFileUrlFor({ requestPayload: { target: {} } }, "https://x"), "");
+  assert.equal(printFileUrlFor({}, "https://x"), "");
 });

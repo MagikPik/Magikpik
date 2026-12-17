@@ -49,3 +49,18 @@ export function isRetryable(item, maxAttempts = MAX_FULFILLMENT_ATTEMPTS) {
     item?.status === FULFILLMENT_STATUS.failed && Number(item?.attempts) < maxAttempts
   );
 }
+
+/**
+ * The sentence an approve or retry message ends with when items were sent back
+ * to review because their print file could not be built. Empty when none were,
+ * so it can simply be appended.
+ */
+export function describeHeld(held) {
+  const count = Number(held) || 0;
+
+  if (count <= 0) return "";
+
+  return count === 1
+    ? " 1 item went back to review: its print file could not be built. The reason is shown on the item."
+    : ` ${count} items went back to review: their print files could not be built. The reason is shown on each item.`;
+}

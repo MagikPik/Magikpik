@@ -15,6 +15,7 @@ import {
   Modal,
   Tabs,
   TextField,
+  Link,
 } from "@shopify/polaris";
 import { ImageIcon, MaximizeIcon, ExternalIcon } from "@shopify/polaris-icons";
 import { useEffect, useState } from "react";
@@ -28,6 +29,7 @@ import {
   rejectOrderItems,
   retryOrderItems,
 } from "../lib/fulfillment.server";
+import { publishPrintFile } from "../lib/order-print-file.server";
 import {
   getShopSettings,
   setOrderReviewEnabled,
@@ -41,6 +43,7 @@ import {
   fulfillmentTone,
   isAwaitingReview,
   isRetryable,
+  describeHeld,
 } from "../lib/fulfillment-status";
 
 async function loadOrderForFulfillment(admin, shopifyOrderId) {
@@ -206,11 +209,14 @@ async function syncRecentShopifyOrders({ admin, shop, baseUrl }) {
   };
 
   for (const order of orders) {
-    const result = await processOrderCreated({
-      shop,
-      order: graphqlOrderToWebhookOrder(order),
-      baseUrl,
-    });
+    const result = await processOrderCreated(
+      {
+        shop,
+        order: graphqlOrderToWebhookOrder(order),
+        baseUrl,
+      },
+      { publishPrintFile: (args) => publishPrintFile(admin, args) },
+    );
 
     totals.claimed += result.claimed || 0;
     totals.submitted += result.submitted || 0;
@@ -254,6 +260,7 @@ export async function loader({ request }) {
           lastError: item.lastError,
           artworkUrl: item.artworkUrl,
           previewUrl: item.previewUrl,
+          printFileUrl: item.printFileUrl,
           shopifyLineItemId: item.shopifyLineItemId,
           productMapping: item.productMapping,
           configSnapshot: item.configSnapshot,
@@ -322,9 +329,11 @@ export async function action({ request }) {
           shop: session.shop,
           shopifyOrderId,
           reviewedBy: session.shop,
+          baseUrl: new URL(request.url).origin,
         },
         {
           loadShopifyOrder: (id) => loadOrderForFulfillment(admin, id),
+          publishPrintFile: (args) => publishPrintFile(admin, args),
         },
       );
 
@@ -340,7 +349,8 @@ export async function action({ request }) {
         ok: true,
         message:
           `Approved ${result.approved} item${result.approved === 1 ? "" : "s"}: ` +
-          `${result.submitted} sent to Gelato, ${result.failed} failed.`,
+          `${result.submitted} sent to Gelato, ${result.failed} failed.` +
+          describeHeld(result.held),
       });
     } catch (error) {
       console.error("[orders] approve action failed:", error);
@@ -391,9 +401,11 @@ export async function action({ request }) {
       {
         shop: session.shop,
         shopifyOrderId,
+        baseUrl: new URL(request.url).origin,
       },
       {
         loadShopifyOrder: (id) => loadOrderForFulfillment(admin, id),
+        publishPrintFile: (args) => publishPrintFile(admin, args),
       },
     );
 
@@ -408,7 +420,8 @@ export async function action({ request }) {
       ok: true,
       message:
         `Retried ${result.retried} item${result.retried === 1 ? "" : "s"}: ` +
-        `${result.submitted} submitted, ${result.failed} still failing.`,
+        `${result.submitted} submitted, ${result.failed} still failing.` +
+        describeHeld(result.held),
     });
   } catch (error) {
     console.error("[orders] retry action failed:", error);
@@ -860,6 +873,15 @@ export default function GelatoOrders() {
                         {item.lastError ? (
                           <Text as="p" tone="critical">
                             {item.lastError}
+                          </Text>
+                        ) : null}
+
+                        {/* The exact file Gelato prints, to check against the preview. */}
+                        {item.printFileUrl ? (
+                          <Text as="p">
+                            <Link url={item.printFileUrl} target="_blank">
+                              Print file
+                            </Link>
                           </Text>
                         ) : null}
 

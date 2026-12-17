@@ -56,6 +56,18 @@ const GALLERY_GROW_MS = 30000;
 const GALLERY_SETTLE_MS = 10000;
 
 /**
+ * How long a finished product may sit with an empty gallery before it is
+ * called a failed render.
+ *
+ * Gelato sometimes takes a product all the way to `active` without drawing it
+ * and without reporting an error; the gallery then never fills. On every
+ * render measured that did produce mockups, the first one was there before the
+ * product left `created`, so a finished product with nothing to show is not
+ * "still rendering". A minute is allowance for the case nobody has measured.
+ */
+const FINISHED_EMPTY_MS = 60000;
+
+/**
  * Statuses that mean Gelato has given up.
  *
  * Reaching one is final: continuing to poll for a preview that will never come
@@ -588,6 +600,8 @@ export async function renderGelatoMockup(
     // from a slow one.
     let lastGrowthAt = 0;
     let seenImageCount = 0;
+    // When Gelato first called the product finished while it had no mockup.
+    let finishedEmptySince = 0;
 
     while (now() - startedAt < timeoutMs) {
       await wait(POLL_INTERVAL_MS);
@@ -656,6 +670,35 @@ export async function renderGelatoMockup(
       if (firstSawPreviewAt && (images.length > 0 || previewUrl) && stillFor >= GALLERY_GROW_MS) {
         console.log(`[MOCKUP-STEP 4/5] 🎯 Gallery stopped growing at ${images.length} image(s), proceeding to download.`);
         break;
+      }
+
+      // Finished, and nothing drawn. Gelato reports no error for this, so
+      // without this exit the loop runs down the whole budget and the customer
+      // is told the preview was slow when it was never coming.
+      if (terminal && images.length === 0 && !previewUrl) {
+        finishedEmptySince = finishedEmptySince || now();
+
+        if (now() - finishedEmptySince >= FINISHED_EMPTY_MS) {
+          const sentText = textPlaceholders.map((entry) => entry.name).join(", ");
+
+          console.error(
+            `[MOCKUP-STEP 4/5] ❌ Gelato marked the product "${status}" but produced no mockup. ` +
+              `Template ${templateId}; text sent for: ${sentText || "none"}. ` +
+              `This is a fault in the Gelato template, usually a text layer Gelato cannot redraw.`,
+          );
+
+          return {
+            ok: false,
+            code: "PREVIEW_FAILED",
+            error: "The preview could not be generated for this design.",
+            detail:
+              `Gelato reported "${status}" with no mockup` +
+              (sentText ? `; text sent for: ${sentText}` : ""),
+            durationMs: now() - startedAt,
+          };
+        }
+      } else {
+        finishedEmptySince = 0;
       }
 
       // If Gelato reported a failure, but we already have mockups, don't fail — use what was generated

@@ -1,5 +1,6 @@
 import { authenticate } from "../shopify.server";
 import { processOrderCreated } from "../lib/fulfillment.server";
+import { publishPrintFile } from "../lib/order-print-file.server";
 import {
   buildGelatoShippingAddress,
   validateGelatoShippingAddress,
@@ -111,11 +112,15 @@ export const action = async ({ request }) => {
     // Gelato downloads the artwork, so the URL it is given must be absolute.
     // Deriving the origin from the webhook request means fulfilment keeps
     // working even if SHOPIFY_APP_URL is unset, as it is under a dev tunnel.
-    const result = await processOrderCreated({
-      shop,
-      order,
-      baseUrl: new URL(request.url).origin,
-    });
+    const result = await processOrderCreated(
+      {
+        shop,
+        order,
+        baseUrl: new URL(request.url).origin,
+      },
+      // Shows the merchant, on the order itself, which file Gelato received.
+      { publishPrintFile: (args) => publishPrintFile(admin, args) },
+    );
 
     console.log(
       `[webhook] order ${result.shopifyOrderId}: ` +
