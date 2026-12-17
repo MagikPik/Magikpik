@@ -164,6 +164,66 @@ async function attachPrintFile({
   target.artworkUrl = url;
 }
 
+/**
+ * Make sure a claimed row carries a composed print file before it is sent.
+ *
+ * The file is normally built when the order arrives. It is missing when that
+ * build failed — most often because the design had no print area yet — and the
+ * order was held. Rebuilding here, at submission, is what lets the merchant fix
+ * the design and then approve the held order, instead of having to re-place it.
+ *
+ * Never falls back to the raw artwork: a bare photo stretched across the mug is
+ * a print nobody approved.
+ *
+ * @returns {Promise<{ ok: true, target: object } | { ok: false, error: string }>}
+ */
+export async function ensurePrintFile({ shop, record, baseUrl, deps }) {
+  const target = { ...(record?.requestPayload?.target || {}) };
+
+  if (toTrimmedString(target.printFileKey)) {
+    return { ok: true, target };
+  }
+
+  const customizationId = toTrimmedString(record?.customizationId);
+  const customization = customizationId
+    ? await deps.prisma.customization.findFirst({
+        where: { id: customizationId, shop },
+        include: { productMapping: true },
+      })
+    : null;
+
+  if (!customization) {
+    return {
+      ok: false,
+      error:
+        "The customization for this item could not be found, so no print file can be built.",
+    };
+  }
+
+  // A rebuild starts from the original artwork, not from a URL a previous
+  // attempt may have replaced.
+  if (target.sourceArtworkUrl) target.artworkUrl = target.sourceArtworkUrl;
+  delete target.printFileError;
+
+  await attachPrintFile({
+    shop,
+    target,
+    mapping: customization.productMapping,
+    customization,
+    baseUrl,
+    deps,
+  });
+
+  if (!toTrimmedString(target.printFileKey)) {
+    return {
+      ok: false,
+      error: target.printFileError || "The print file could not be built.",
+    };
+  }
+
+  return { ok: true, target };
+}
+
 export async function resolveLineItemTarget({
   shop,
   lineItem,
@@ -335,22 +395,55 @@ export async function claimOrderItems({
  * Rows whose artwork or Gelato target is unusable are failed individually and
  * left out of the request rather than poisoning the whole order.
  */
-export async function submitClaimedItems({ shop, order, records, deps }) {
+export async function submitClaimedItems({
+  shop,
+  order,
+  records,
+  deps,
+  baseUrl,
+}) {
   const { prisma, createGelatoOrder } = deps;
 
   const rows = asArray(records);
 
   if (rows.length === 0) {
-    return { submitted: 0, failed: 0, gelatoOrderId: "" };
+    return { submitted: 0, failed: 0, held: 0, gelatoOrderId: "" };
   }
 
   const items = [];
   const submittable = [];
+  const targets = new Map();
   let failed = 0;
+  let held = 0;
+
+  const compositing = printFileCompositingEnabled();
 
   for (const record of rows) {
     const payload = record?.requestPayload || {};
-    const target = payload.target || {};
+    let target = payload.target || {};
+
+    if (compositing) {
+      const ensured = await ensurePrintFile({ shop, record, baseUrl, deps });
+
+      if (!ensured.ok) {
+        // Back to review with the reason, rather than printing the bare photo.
+        held += 1;
+
+        await prisma.gelatoOrderItem.update({
+          where: { id: record.id },
+          data: {
+            status: FULFILLMENT_STATUS.pendingReview,
+            lastError: ensured.error,
+          },
+        });
+
+        continue;
+      }
+
+      target = ensured.target;
+    }
+
+    targets.set(record.id, target);
 
     try {
       items.push(
@@ -382,7 +475,7 @@ export async function submitClaimedItems({ shop, order, records, deps }) {
   }
 
   if (submittable.length === 0) {
-    return { submitted: 0, failed, gelatoOrderId: "" };
+    return { submitted: 0, failed, held, gelatoOrderId: "" };
   }
 
   const first = submittable[0];
@@ -426,12 +519,20 @@ export async function submitClaimedItems({ shop, order, records, deps }) {
       },
     });
 
-    // `updateMany` cannot write JSON per row, so persist the response once each.
+    // `updateMany` cannot write JSON per row, so persist the response once
+    // each — together with the target actually sent, which carries the print
+    // file a rebuild may just have produced.
     await Promise.all(
-      recordIds.map((recordId) =>
+      submittable.map((record) =>
         prisma.gelatoOrderItem.update({
-          where: { id: recordId },
-          data: { responsePayload: result.raw ?? null },
+          where: { id: record.id },
+          data: {
+            responsePayload: result.raw ?? null,
+            requestPayload: {
+              ...(record.requestPayload || {}),
+              target: targets.get(record.id),
+            },
+          },
         }),
       ),
     );
@@ -439,6 +540,7 @@ export async function submitClaimedItems({ shop, order, records, deps }) {
     return {
       submitted: submittable.length,
       failed,
+      held,
       gelatoOrderId: result.gelatoOrderId,
     };
   } catch (error) {
@@ -457,6 +559,7 @@ export async function submitClaimedItems({ shop, order, records, deps }) {
     return {
       submitted: 0,
       failed: failed + submittable.length,
+      held,
       gelatoOrderId: "",
       error: error.message,
     };
@@ -529,6 +632,7 @@ export async function processOrderCreated(
     order,
     records: claimed,
     deps,
+    baseUrl,
   });
 
   return {
@@ -538,7 +642,7 @@ export async function processOrderCreated(
     skipped: skipped.length,
     submitted: result.submitted,
     failed: result.failed,
-    heldForReview: 0,
+    heldForReview: result.held || 0,
     gelatoOrderId: result.gelatoOrderId,
     error: result.error,
   };
@@ -557,7 +661,13 @@ export async function processOrderCreated(
  * order sat in review.
  */
 export async function approveOrderItems(
-  { shop, shopifyOrderId = "", gelatoOrderItemId = "", reviewedBy = "" },
+  {
+    shop,
+    shopifyOrderId = "",
+    gelatoOrderItemId = "",
+    reviewedBy = "",
+    baseUrl,
+  },
   overrides = {},
 ) {
   const deps = defaultDeps(overrides);
@@ -597,6 +707,7 @@ export async function approveOrderItems(
   }
 
   let submitted = 0;
+  let held = 0;
   let failed = 0;
 
   for (const [, batch] of byOrder) {
@@ -608,13 +719,15 @@ export async function approveOrderItems(
       order: loadedOrder,
       records: batch,
       deps,
+      baseUrl,
     });
 
     submitted += result.submitted;
     failed += result.failed;
+    held += result.held || 0;
   }
 
-  return { ok: true, approved: records.length, submitted, failed };
+  return { ok: true, approved: records.length, submitted, failed, held };
 }
 
 /**
@@ -672,7 +785,7 @@ export async function rejectOrderItems(
  * payload cannot be retried forever; the admin surfaces them as exhausted.
  */
 export async function retryOrderItems(
-  { shop, shopifyOrderId = "", gelatoOrderItemId = "" },
+  { shop, shopifyOrderId = "", gelatoOrderItemId = "", baseUrl },
   overrides = {},
 ) {
   const deps = defaultDeps(overrides);
@@ -717,6 +830,7 @@ export async function retryOrderItems(
     const result = await submitClaimedItems({
       shop,
       order: loadedOrder || { id: orderId },
+      baseUrl,
       records: orderRecords,
       deps,
     });

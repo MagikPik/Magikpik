@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 
 process.env.GELATO_API_KEY = process.env.GELATO_API_KEY || "test-key";
 process.env.GELATO_STORE_ID = process.env.GELATO_STORE_ID || "test-store";
+// These tests cover order routing with the raw artwork. The Prisma client loads
+// the local .env, which may switch print-file compositing on; that path has
+// its own tests in print-file-guard.test.js.
+process.env.PRINT_FILE_COMPOSITE = "false";
 
 import { createFakePrisma } from "./helpers/fake-prisma.js";
 import { buildLineItemProperties } from "../app/lib/customization-properties.js";
