@@ -537,6 +537,30 @@ export async function submitClaimedItems({
       ),
     );
 
+    // Show the merchant which file Gelato received. Only composed print files
+    // are worth showing, and nothing here may undo the submission above.
+    const printFiles = submittable
+      .map((record) => targets.get(record.id))
+      .filter((target) => toTrimmedString(target?.printFileKey))
+      .map((target) => ({
+        printFileUrl: target.artworkUrl,
+        gelatoOrderId: result.gelatoOrderId,
+      }));
+
+    if (deps.publishPrintFile && printFiles.length > 0) {
+      try {
+        await deps.publishPrintFile({
+          shopifyOrderId: toTrimmedString(first.shopifyOrderId),
+          items: printFiles,
+        });
+      } catch (error) {
+        console.error(
+          "[fulfillment] print file not shown on the Shopify order:",
+          error.message,
+        );
+      }
+    }
+
     return {
       submitted: submittable.length,
       failed,

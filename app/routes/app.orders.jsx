@@ -28,6 +28,7 @@ import {
   rejectOrderItems,
   retryOrderItems,
 } from "../lib/fulfillment.server";
+import { publishPrintFile } from "../lib/order-print-file.server";
 import {
   getShopSettings,
   setOrderReviewEnabled,
@@ -206,11 +207,14 @@ async function syncRecentShopifyOrders({ admin, shop, baseUrl }) {
   };
 
   for (const order of orders) {
-    const result = await processOrderCreated({
-      shop,
-      order: graphqlOrderToWebhookOrder(order),
-      baseUrl,
-    });
+    const result = await processOrderCreated(
+      {
+        shop,
+        order: graphqlOrderToWebhookOrder(order),
+        baseUrl,
+      },
+      { publishPrintFile: (args) => publishPrintFile(admin, args) },
+    );
 
     totals.claimed += result.claimed || 0;
     totals.submitted += result.submitted || 0;
@@ -322,9 +326,11 @@ export async function action({ request }) {
           shop: session.shop,
           shopifyOrderId,
           reviewedBy: session.shop,
+          baseUrl: new URL(request.url).origin,
         },
         {
           loadShopifyOrder: (id) => loadOrderForFulfillment(admin, id),
+          publishPrintFile: (args) => publishPrintFile(admin, args),
         },
       );
 
@@ -391,9 +397,11 @@ export async function action({ request }) {
       {
         shop: session.shop,
         shopifyOrderId,
+        baseUrl: new URL(request.url).origin,
       },
       {
         loadShopifyOrder: (id) => loadOrderForFulfillment(admin, id),
+        publishPrintFile: (args) => publishPrintFile(admin, args),
       },
     );
 
