@@ -220,3 +220,23 @@ test("the Award mug's Cinzel capitals survive as a print font", () => {
   assert.equal(layer.print.text.fontFamily, "'Cinzel', Georgia, serif");
   assert.equal(FONT_FAMILIES.includes("'Cinzel', Georgia, serif"), true);
 });
+
+test("every face the Gelato mug templates use is a print font", () => {
+  // Taken from the client's Gelato designs: name and caption faces across the
+  // cartoon, anime, caricature, superhero, partners-in-crime and Fashion Icon mugs.
+  for (const stack of [
+    "'Courgette', 'Brush Script MT', cursive",
+    "'Fredoka One', Helvetica, Arial, sans-serif",
+    "'Bangers', Impact, sans-serif",
+    "'Luckiest Guy', Impact, sans-serif",
+    "'Playfair Display SC', Georgia, serif",
+  ]) {
+    const layer = normalizeLayer({
+      type: "text",
+      name: "Name",
+      print: { x: 0.3, y: 0.3, text: { fontFamily: stack } },
+    });
+
+    assert.equal(layer.print.text.fontFamily, stack);
+  }
+});
