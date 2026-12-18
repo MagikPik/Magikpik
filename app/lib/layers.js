@@ -87,6 +87,12 @@ export const WEB_FONT_FAMILIES = [
   { family: "Dancing Script", stack: "'Dancing Script', 'Brush Script MT', cursive" },
   // The engraved capitals of the World's Best award templates in Gelato.
   { family: "Cinzel", stack: "'Cinzel', Georgia, serif" },
+  // The rest of the faces the client's Gelato mug templates use.
+  { family: "Courgette", stack: "'Courgette', 'Brush Script MT', cursive" },
+  { family: "Fredoka One", stack: "'Fredoka One', Helvetica, Arial, sans-serif" },
+  { family: "Bangers", stack: "'Bangers', Impact, sans-serif" },
+  { family: "Luckiest Guy", stack: "'Luckiest Guy', Impact, sans-serif" },
+  { family: "Playfair Display SC", stack: "'Playfair Display SC', Georgia, serif" },
 ];
 
 export const FONT_FAMILIES = [
