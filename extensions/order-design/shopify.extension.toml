@@ -1,0 +1,13 @@
+# Shows the customer's own design under each personalised item on the order
+# page ("View your order"). Shopify does not let apps replace the product
+# photo there, only add to it. New customer accounts only.
+api_version = "2026-10"
+
+[[extensions]]
+name = "Your design on order page"
+handle = "order-design"
+type = "ui_extension"
+
+[[extensions.targeting]]
+module = "./src/OrderDesign.jsx"
+target = "customer-account.order-status.cart-line-item.render-after"
