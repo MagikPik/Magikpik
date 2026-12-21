@@ -17,6 +17,8 @@ export const FULFILLMENT_STATUS = {
   /// The Client declined it. Terminal: never submitted, never retried.
   rejected: "REJECTED",
   submitted: "SUBMITTED",
+  /// Gelato shipped it and the Shopify order is marked fulfilled with tracking.
+  shipped: "SHIPPED",
   failed: "FAILED",
 };
 
@@ -26,12 +28,14 @@ export const FULFILLMENT_STATUS_LABELS = {
   PENDING_REVIEW: "Awaiting your approval",
   REJECTED: "Rejected",
   SUBMITTED: "Submitted",
+  SHIPPED: "Shipped",
   FAILED: "Failed",
 };
 
 /** Polaris `Badge` tone for a fulfillment status. */
 export function fulfillmentTone(status) {
   if (status === FULFILLMENT_STATUS.submitted) return "success";
+  if (status === FULFILLMENT_STATUS.shipped) return "success";
   if (status === FULFILLMENT_STATUS.failed) return "critical";
   if (status === FULFILLMENT_STATUS.rejected) return "critical";
   if (status === FULFILLMENT_STATUS.pendingReview) return "info";

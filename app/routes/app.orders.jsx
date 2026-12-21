@@ -30,6 +30,8 @@ import {
   retryOrderItems,
 } from "../lib/fulfillment.server";
 import { publishPrintFile } from "../lib/order-print-file.server";
+import { syncShippedOrders } from "../lib/shipping-sync.server";
+import { createShopifyFulfillmentClient } from "../lib/shopify-fulfillment.server";
 import {
   getShopSettings,
   setOrderReviewEnabled,
@@ -334,6 +336,22 @@ export async function action({ request }) {
         `Synced ${result.scanned} recent Shopify orders: ` +
         `${result.claimed} new customized item${result.claimed === 1 ? "" : "s"} found, ` +
         `${result.submitted} submitted, ${result.failed} failed.`,
+    });
+  }
+
+  if (intent === "sync-shipping") {
+    const result = await syncShippedOrders(
+      { shop: session.shop },
+      { shopify: createShopifyFulfillmentClient(admin) },
+    );
+
+    return Response.json({
+      ok: result.errors.length === 0,
+      ...(result.errors.length > 0 ? { error: result.errors.join(" ") } : {}),
+      message:
+        `Checked ${result.checked} order${result.checked === 1 ? "" : "s"} with Gelato: ` +
+        `${result.fulfilled} marked shipped in Shopify` +
+        (result.fulfilled > 0 ? " (the customer has been emailed the tracking)." : "."),
     });
   }
 
@@ -697,6 +715,15 @@ export default function GelatoOrders() {
                   }
                 >
                   Sync recent Shopify orders
+                </Button>
+
+                <Button
+                  loading={busy}
+                  onClick={() =>
+                    fetcher.submit({ intent: "sync-shipping" }, { method: "post" })
+                  }
+                >
+                  Check shipping now
                 </Button>
 
                 <Button

@@ -6,6 +6,7 @@ api_version = "2026-10"
 [[extensions]]
 name = "Your design on order page"
 handle = "order-design"
+uid = "6c9c182e-ded2-3b56-4560-10f960f5ad1eb17f15e6"
 type = "ui_extension"
 
 [[extensions.targeting]]
