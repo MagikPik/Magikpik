@@ -184,7 +184,8 @@ test("three customized products in one order become one Gelato order", async () 
 
   const payload = calls[0];
   assert.equal(payload.items.length, 3);
-  assert.equal(payload.orderReferenceId, buildOrderReferenceId(SHOP, 5001));
+  // The Shopify order number the client tracks everything by, not an internal id.
+  assert.equal(payload.orderReferenceId, "1001");
   assert.equal(payload.currency, "USD");
   assert.equal(payload.shippingAddress.postCode, "11111");
 });

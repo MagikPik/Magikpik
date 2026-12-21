@@ -362,3 +362,38 @@ export async function getGelatoOrder(
     raw: data,
   };
 }
+
+/** Gelato's order search: free text over the order reference and more. */
+export async function searchGelatoOrders(
+  search,
+  { limit = 20, fetchImpl = fetch } = {},
+) {
+  const data = await orderRequest(
+    "/orders:search",
+    {
+      method: "POST",
+      body: JSON.stringify({ search: toTrimmedString(search), limit }),
+    },
+    fetchImpl,
+  );
+
+  return asArray(data?.orders);
+}
+
+/** Cancel an order Gelato has not started producing. */
+export async function cancelGelatoOrder(
+  gelatoOrderId,
+  { fetchImpl = fetch } = {},
+) {
+  const id = toTrimmedString(gelatoOrderId);
+
+  if (!id) {
+    throw new Error("Gelato order ID is required");
+  }
+
+  await orderRequest(
+    `/orders/${encodeURIComponent(id)}:cancel`,
+    { method: "POST" },
+    fetchImpl,
+  );
+}
