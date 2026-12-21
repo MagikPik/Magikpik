@@ -154,6 +154,23 @@ export async function storeImage(dataUrl, { shop, prefix }) {
  * @param {string} [params.shopifyVariantId]
  * @param {string} [params.requestUrl]   Used to absolutise signed URLs.
  */
+/**
+ * How long the link to the customer's design picture (the mug mockup) works.
+ *
+ * The link is saved on the order and shown in the confirmation email and on
+ * the "View your order" page, which customers reopen long after Gelato has
+ * printed. It shows only the mockup, never the uploaded photo or print file.
+ */
+export const PREVIEW_LINK_TTL_MS = 730 * 24 * 60 * 60 * 1000;
+
+export function buildPreviewLinkUrl(previewKey, baseUrl, now) {
+  return buildSignedAssetUrl(previewKey, {
+    ttlMs: PREVIEW_LINK_TTL_MS,
+    baseUrl,
+    now,
+  });
+}
+
 export async function saveCustomization({
   shop,
   mapping,
@@ -213,7 +230,7 @@ export async function saveCustomization({
   });
 
   const previewUrl = previewKey
-    ? buildSignedAssetUrl(previewKey, { ttlMs: FULFILMENT_TTL_MS, baseUrl })
+    ? buildPreviewLinkUrl(previewKey, baseUrl)
     : toTrimmedString(mapping.gelatoPreviewUrl);
 
   const customization = await prisma.customization.create({
