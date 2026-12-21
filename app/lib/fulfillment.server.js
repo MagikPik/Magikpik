@@ -36,6 +36,11 @@ import {
   createGelatoOrder as defaultCreateGelatoOrder,
   validateGelatoShippingAddress,
 } from "./gelato-orders.server.js";
+import { getGelatoTemplateDetail } from "./gelato-catalog.server.js";
+import {
+  applyCustomerColour,
+  variantTitleForLineItem,
+} from "./order-colour.server.js";
 
 import {
   FULFILLMENT_STATUS,
@@ -52,6 +57,7 @@ function defaultDeps(overrides = {}) {
     readSettings: getShopSettings,
     composePrintFile: defaultComposePrintFile,
     loadShopifyOrder: null,
+    getTemplateDetail: getGelatoTemplateDetail,
     ...overrides,
   };
 }
@@ -302,6 +308,9 @@ export async function resolveLineItemTarget({
       toTrimmedString(mapping?.gelatoPrintAreaName) ||
       customizationProperties.printAreaName ||
       "front",
+    // The colour the customer bought. The design stores one Gelato product,
+    // so submission uses this to pick the matching colourway.
+    shopifyVariantTitle: toTrimmedString(lineItem?.variant_title) || undefined,
   };
 
   await attachPrintFile({
@@ -484,9 +493,19 @@ export async function submitClaimedItems({
     }
   }
 
+  const templates = new Map();
+
   for (const record of rows) {
     const payload = record?.requestPayload || {};
-    const target = targets.get(record.id) || payload.target || {};
+    const stored = targets.get(record.id) || payload.target || {};
+    // Rows claimed before the variant title was recorded take it from the
+    // Shopify order loaded at approval.
+    const target = await applyCustomerColour(
+      stored,
+      stored.shopifyVariantTitle ||
+        variantTitleForLineItem(order, record.shopifyLineItemId),
+      { getTemplateDetail: deps.getTemplateDetail, templates },
+    );
 
     targets.set(record.id, target);
 
