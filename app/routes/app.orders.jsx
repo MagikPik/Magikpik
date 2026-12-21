@@ -77,6 +77,12 @@ async function loadOrderForFulfillment(admin, shopifyOrderId) {
               countryCodeV2
               phone
             }
+            lineItems(first: 50) {
+              nodes {
+                id
+                variantTitle
+              }
+            }
           }
         }
       `,
@@ -106,6 +112,13 @@ async function loadOrderForFulfillment(admin, shopifyOrderId) {
     id: order.legacyResourceId || id,
     currency: order.currencyCode,
     shippingAddress: order.shippingAddress,
+    // The colour each item was bought in, so approval sends the right mug.
+    line_items: asArray(order.lineItems?.nodes).map((lineItem) => ({
+      id: String(lineItem.id || "")
+        .split("/")
+        .pop(),
+      variant_title: lineItem.variantTitle,
+    })),
   };
 }
 
@@ -121,6 +134,7 @@ function graphqlOrderToWebhookOrder(order) {
         .pop(),
       product_id: lineItem.product?.legacyResourceId,
       quantity: lineItem.quantity,
+      variant_title: lineItem.variantTitle,
       properties: asArray(lineItem.customAttributes).map((attribute) => ({
         name: attribute.key,
         value: attribute.value,
@@ -159,6 +173,7 @@ async function syncRecentShopifyOrders({ admin, shop, baseUrl }) {
                 nodes {
                   id
                   quantity
+                  variantTitle
                   customAttributes {
                     key
                     value
