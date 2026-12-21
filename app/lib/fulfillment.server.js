@@ -41,6 +41,10 @@ import {
   applyCustomerColour,
   variantTitleForLineItem,
 } from "./order-colour.server.js";
+import {
+  cancelGelatoShopifyDuplicates,
+  orderNumberReference,
+} from "./gelato-duplicates.server.js";
 
 import {
   FULFILLMENT_STATUS,
@@ -58,6 +62,11 @@ function defaultDeps(overrides = {}) {
     composePrintFile: defaultComposePrintFile,
     loadShopifyOrder: null,
     getTemplateDetail: getGelatoTemplateDetail,
+    // Only clean up real Gelato orders: when order creation is stubbed, so is
+    // this, or a test would cancel orders in the live account.
+    cancelGelatoDuplicates: overrides.createGelatoOrder
+      ? null
+      : cancelGelatoShopifyDuplicates,
     ...overrides,
   };
 }
@@ -560,9 +569,14 @@ export async function submitClaimedItems({
 
   const recordIds = submittable.map((record) => record.id);
 
+  // Labelled with the Shopify order number (1007), the one the client tracks
+  // everything by. Rows claimed without a name keep their stored reference.
+  const orderNumber = orderNumberReference(first.shopifyOrderName);
+  const orderReferenceId = orderNumber || first.gelatoOrderReferenceId;
+
   try {
     const orderPayload = buildGelatoOrderPayload({
-      orderReferenceId: first.gelatoOrderReferenceId,
+      orderReferenceId,
       customerReferenceId: toTrimmedString(order?.customer?.id) || shop,
       currency: firstPayload.currency,
       items,
@@ -571,11 +585,32 @@ export async function submitClaimedItems({
 
     const result = await createGelatoOrder(orderPayload);
 
+    // Gelato de-duplicates on the reference and returns the existing order.
+    // If that order is not this one, another order already holds the number:
+    // fail loudly rather than let this one vanish into it.
+    const returnedItems = asArray(result?.raw?.items);
+
+    if (
+      returnedItems.length > 0 &&
+      !returnedItems.some((item) =>
+        submittable.some(
+          (record) =>
+            toTrimmedString(item?.itemReferenceId) ===
+            toTrimmedString(record.shopifyLineItemId),
+        ),
+      )
+    ) {
+      throw new Error(
+        `Gelato already has a different order with reference ${orderReferenceId} (${result.gelatoOrderId}). This order was not sent.`,
+      );
+    }
+
     await prisma.gelatoOrderItem.updateMany({
       where: { id: { in: recordIds } },
       data: {
         status: FULFILLMENT_STATUS.submitted,
         gelatoOrderId: result.gelatoOrderId || null,
+        gelatoOrderReferenceId: orderReferenceId,
         gelatoOrderStatus: result.status || null,
         attempts: { increment: 1 },
         lastError: null,
@@ -600,6 +635,30 @@ export async function submitClaimedItems({
         }),
       ),
     );
+
+    // Gelato's Shopify app made its own unpersonalised copy of this order.
+    // Ours is in, so that copy goes. Nothing here may undo the submission.
+    if (deps.cancelGelatoDuplicates && orderNumber) {
+      try {
+        const cleanup = await deps.cancelGelatoDuplicates({
+          shopifyOrderId: toTrimmedString(first.shopifyOrderId),
+          orderNumber,
+          keepGelatoOrderId: result.gelatoOrderId,
+        });
+
+        if (cleanup?.cancelled?.length) {
+          console.log(
+            `[fulfillment] cancelled Gelato's duplicate of order ${orderNumber}:`,
+            cleanup.cancelled.join(", "),
+          );
+        }
+      } catch (error) {
+        console.error(
+          `[fulfillment] Gelato's duplicate of order ${orderNumber} was not cancelled:`,
+          error.message,
+        );
+      }
+    }
 
     // Show the merchant which file Gelato received. Only composed print files
     // are worth showing, and nothing here may undo the submission above.
