@@ -4,8 +4,12 @@ import { ServerRouter } from "react-router";
 import { createReadableStreamFromReadable } from "@react-router/node";
 import { isbot } from "isbot";
 import { addDocumentResponseHeaders } from "./shopify.server";
+import { startShippingSyncScheduler } from "./lib/shipping-scheduler.server";
 
 export const streamTimeout = 5000;
+
+// Marks Shopify orders fulfilled once Gelato ships them (every 30 min).
+startShippingSyncScheduler();
 
 export default async function handleRequest(
   request,
