@@ -1,0 +1,107 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+
+const { loadPrintFont, layoutText, textOutlinePath, PRINT_FONT_FILES } = await import(
+  "../app/lib/text-outline.server.js"
+);
+
+const golden = JSON.parse(
+  fs.readFileSync(new URL("./fixtures/gelato-text-golden.json", import.meta.url), "utf8"),
+);
+
+const PT_TO_MM = 25.4 / 72;
+
+function wrapFor(row) {
+  return row.wrapping === "fit-one-line" ? "fit-one-line" : "words";
+}
+
+// Every text layer the client set in an uploaded font, laid out by us and
+// compared with the outline Gelato itself drew for it. Units are mm.
+for (const row of golden.layers) {
+  test(`matches Gelato: ${row.design} / ${row.layer}`, () => {
+    const font = loadPrintFont(row.fontFile);
+    const { d } = textOutlinePath(font, row.text, {
+      size: row.fontSizePt * PT_TO_MM,
+      width: row.width,
+      height: row.height,
+      align: row.align,
+      letterSpacing: row.letterSpacing / 1000,
+      lineHeight: row.lineHeight,
+      wrap: wrapFor(row),
+    });
+
+    const numbers = (d.match(/-?\d+\.?\d*/g) || []).map(Number);
+    const xs = numbers.filter((_, i) => i % 2 === 0);
+    const ys = numbers.filter((_, i) => i % 2 === 1);
+    const ours = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+
+    ours.forEach((value, i) => {
+      assert.ok(
+        Math.abs(value - row.bbox[i]) < 0.02,
+        `edge ${i}: ours ${value.toFixed(3)} mm, Gelato ${row.bbox[i]} mm`,
+      );
+    });
+  });
+}
+
+test("words wrap at the box width and explicit line breaks are kept", () => {
+  const font = loadPrintFont("Montserrat-SemiBold.ttf");
+  const { lines } = layoutText(font, " \nsurviving Mondays", {
+    size: 12 * PT_TO_MM,
+    width: 24.86,
+    align: "left",
+    wrap: "words",
+  });
+
+  assert.deepEqual(
+    lines.map((line) => line.text),
+    ["", "surviving", "Mondays"],
+  );
+  // One line step (1.13 em) apart, first baseline 0.879 em down.
+  const size = 12 * PT_TO_MM;
+  assert.ok(Math.abs(lines[1].baseline - (1.13 * size + 0.879 * size)) < 1e-9);
+  assert.ok(Math.abs(lines[2].baseline - lines[1].baseline - 1.13 * size) < 1e-9);
+});
+
+test("a name too long for a fit-one-line box shrinks to the box width", () => {
+  const font = loadPrintFont("Anton-Regular.ttf");
+  const size = 54.0168 * PT_TO_MM;
+  const result = layoutText(font, "MAXIMILIANA-ROSE", {
+    size,
+    width: 52.64,
+    height: 21.53,
+    align: "center",
+    wrap: "fit-one-line",
+  });
+
+  assert.equal(result.lines.length, 1);
+  assert.ok(result.size < size, "font size was reduced");
+  assert.ok(result.lines[0].width <= 52.64 + 1e-6, "the line fits the box");
+  assert.ok(Math.abs(result.lines[0].x) < 1e-6, "a line that fills the box starts at its left edge");
+});
+
+test("a short name in a fit-one-line box keeps the design's size", () => {
+  const font = loadPrintFont("Anton-Regular.ttf");
+  const size = 54.0168 * PT_TO_MM;
+  const result = layoutText(font, "EMMA", {
+    size,
+    width: 52.64,
+    height: 21.53,
+    align: "center",
+    wrap: "fit-one-line",
+  });
+
+  assert.equal(result.size, size);
+});
+
+test("every face the six designs print in ships with the app", () => {
+  for (const file of PRINT_FONT_FILES) {
+    assert.ok(loadPrintFont(file), file);
+  }
+});
+
+test("an unknown or unsafe font file is refused, never substituted", () => {
+  assert.throws(() => loadPrintFont("NoSuchFace.ttf"), /not available/);
+  assert.throws(() => loadPrintFont("../../package.json"), /not available/);
+});

@@ -231,10 +231,86 @@ function normalizePrintPlacement(raw, type) {
     }
     if (/^#[0-9a-f]{3,8}$/i.test(toTrimmedString(t.color))) text.color = toTrimmedString(t.color);
 
+    Object.assign(text, normalizeOutlineText(t));
+
     if (Object.keys(text).length > 0) print.text = text;
   }
 
+  // The same photo printed into more slots — Gelato fills every placeholder
+  // that shares a name, so one customer photo can appear on both sides.
+  if (type === LAYER_TYPES.IMAGE && Array.isArray(raw.repeat)) {
+    const repeat = raw.repeat
+      .filter(
+        (slot) =>
+          slot &&
+          typeof slot === "object" &&
+          ["x", "y", "width", "height"].every((key) => Number.isFinite(Number(slot[key])) && slot[key] !== ""),
+      )
+      .slice(0, 4)
+      .map((slot) => {
+        const placed = {
+          x: toNumber(slot.x, { min: -0.5, max: 1.5, fallback: 0 }),
+          y: toNumber(slot.y, { min: -0.5, max: 1.5, fallback: 0 }),
+          width: toNumber(slot.width, { min: 0.02, max: 2, fallback: 0.4 }),
+          height: toNumber(slot.height, { min: 0.02, max: 2, fallback: 0.4 }),
+        };
+
+        if (Number.isFinite(Number(slot.rotation)) && Number(slot.rotation) !== 0) {
+          placed.rotation = toNumber(slot.rotation, { min: -180, max: 180, fallback: 0 });
+        }
+
+        return placed;
+      });
+
+    if (repeat.length > 0) print.repeat = repeat;
+  }
+
   return Object.keys(print).length > 0 ? print : null;
+}
+
+const OUTLINE_WRAPS = ["words", "fit-one-line"];
+
+/**
+ * Text drawn from a font file as outlines, laid out the way Gelato does it
+ * (see text-outline.server.js). Used where the print must be the design's
+ * exact typeface; a layer without `engine: "outline"` is untouched.
+ *
+ * The file name is only checked for shape here; whether this build ships it is
+ * checked when drawing, where a missing face stops the print file.
+ */
+function normalizeOutlineText(t) {
+  const out = {};
+
+  if (toTrimmedString(t.engine) !== "outline") return out;
+
+  out.engine = "outline";
+
+  const file = toTrimmedString(t.fontFile);
+  if (/^[A-Za-z0-9][\w.-]*\.(ttf|otf)$/.test(file)) out.fontFile = file;
+
+  const spacing = Number(t.letterSpacing);
+  if (t.letterSpacing !== "" && t.letterSpacing !== null && Number.isFinite(spacing)) {
+    out.letterSpacing = Math.min(1, Math.max(-0.2, spacing));
+  }
+
+  if (OUTLINE_WRAPS.includes(toTrimmedString(t.wrap))) out.wrap = toTrimmedString(t.wrap);
+
+  // Fixed wording exactly as the design sets it: a leading blank line moves
+  // the text down a whole line, so it is not trimmed.
+  if (typeof t.content === "string" && t.content.trim() !== "") {
+    out.content = t.content.slice(0, 500);
+  }
+
+  if (/^#[0-9a-f]{3,8}$/i.test(toTrimmedString(t.strokeColor))) {
+    const width = Number(t.strokeWidth);
+
+    if (Number.isFinite(width) && width > 0) {
+      out.strokeColor = toTrimmedString(t.strokeColor);
+      out.strokeWidth = Math.min(0.2, width);
+    }
+  }
+
+  return out;
 }
 
 /**
@@ -314,6 +390,10 @@ export function normalizeLayer(raw, index = 0) {
       weight: oneOf(raw?.text?.weight, FONT_WEIGHTS, "normal"),
       lineHeight: toNumber(raw?.text?.lineHeight, { min: 0.8, max: 3, fallback: 1.2 }),
     };
+
+    // Only present on a layer already placed for print (printPlacedLayer), so
+    // the print renderer can re-normalise without losing them.
+    Object.assign(layer.text, normalizeOutlineText(raw?.text || {}));
   }
 
   const print = normalizePrintPlacement(raw?.print, type);
