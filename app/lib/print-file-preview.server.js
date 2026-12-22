@@ -1,25 +1,34 @@
 /**
- * The storefront preview, built from the print file itself.
+ * The storefront preview for designs Gelato cannot draw itself.
  *
  * Gelato renders no preview at all when a customer's wording is set in a font
  * the client uploaded to Gelato (the product goes "active" with no images).
- * Those designs print from this app's own print file, in the exact fonts, so
- * their preview is that same file: what the customer approves is exactly what
- * prints, and nothing waits on Gelato.
+ * Those designs print from this app's own print file, in the exact fonts. The
+ * preview sends that same finished file into a plain full-wrap mug template,
+ * so Gelato shows it on the mug, in the customer's colour: what the customer
+ * approves is exactly what prints.
  *
  * Only for designs whose every text layer is set in the exact-font engine
- * (print.text.engine "outline"); every other design keeps Gelato's preview.
+ * (print.text.engine "outline"); every other design keeps its own template.
  */
 
 import sharpDefault from "sharp";
 
+import { renderGelatoMockup } from "./gelato-mockup.server.js";
 import { LAYER_TYPES, normalizeLayers } from "./layers.js";
 import { composePrintFile } from "./print-file.server.js";
 import { hasPrintArea, resolvePrintGeometry } from "./print-geometry.js";
-import { readAsset, storeAsset } from "./storage.server.js";
+import { FULFILMENT_TTL_MS, buildSignedAssetUrl } from "./signed-urls.server.js";
+import { readAsset, storeAsset as storeAssetDefault } from "./storage.server.js";
 
-/** Width of the preview image; the print file is 2409 px wide. */
-export const PREVIEW_WIDTH = 1600;
+/**
+ * The client's "Pop Art Superhero Mug – Pet" template: one photo area over the
+ * whole 11oz wrap (204x96 mm, inside the 4 mm bleed), no text, in white, pink
+ * and black. The print file fills it edge to edge. PRINT_PREVIEW_TEMPLATE_ID
+ * points it elsewhere without a deploy.
+ */
+export const PRINT_PREVIEW_TEMPLATE_ID = "66b827b4-02e8-4a30-aade-fe367881801e";
+const PRINT_PREVIEW_PLACEHOLDER = "Client image";
 
 export function previewsFromPrintFile(mapping) {
   if (!mapping || !hasPrintArea(resolvePrintGeometry(mapping))) return false;
@@ -30,22 +39,26 @@ export function previewsFromPrintFile(mapping) {
 }
 
 /**
- * @returns {Promise<{ ok: true, key: string, mockups: { key: string, isPrimary: boolean }[] }
- *                 | { ok: false, code: string, error: string }>}
+ * @returns the result of renderGelatoMockup, or
+ *          { ok: false, code: "PREVIEW_FAILED", error } when the print file
+ *          cannot be built.
  */
-export async function renderPrintFilePreview(
-  { shop, mapping, artworkKey, textValues },
+export async function renderPrintFileMockup(
+  { shop, mapping, artworkKey, textValues, variantTitle = "", baseUrl, timeoutMs },
   {
     compose = composePrintFile,
     read = readAsset,
-    storePreview = storeAsset,
     sharp = sharpDefault,
     env = process.env,
+    storeAsset = storeAssetDefault,
+    sign = buildSignedAssetUrl,
+    renderMockup = renderGelatoMockup,
+    store,
   } = {},
 ) {
   let printFile = null;
 
-  const result = await compose(
+  const composed = await compose(
     { shop, mapping, artworkKey, textValues },
     {
       read,
@@ -59,8 +72,8 @@ export async function renderPrintFilePreview(
     },
   );
 
-  if (!result?.ok || !printFile) {
-    console.error("[print-preview] print file could not be built:", result?.error);
+  if (!composed?.ok || !printFile) {
+    console.error("[print-preview] print file could not be built:", composed?.error);
 
     return {
       ok: false,
@@ -69,16 +82,37 @@ export async function renderPrintFilePreview(
     };
   }
 
+  // Full size, white behind (the mug is white where nothing is printed).
   const image = await sharp(printFile)
-    .resize({ width: PREVIEW_WIDTH })
     .flatten({ background: { r: 255, g: 255, b: 255 } })
-    .jpeg({ quality: 88 })
+    .jpeg({ quality: 92 })
     .toBuffer();
 
-  const key = await storePreview(image, {
+  const key = await storeAsset(image, {
     mimeType: "image/jpeg",
     prefix: `mockups/${String(shop || "shop").replace(/\./g, "_")}`,
   });
 
-  return { ok: true, key, mockups: [{ key, isPrimary: true }] };
+  const artworkUrl = sign(key, { ttlMs: FULFILMENT_TTL_MS, requireAbsolute: true, baseUrl });
+  const templateId = String(env?.PRINT_PREVIEW_TEMPLATE_ID || "").trim() || PRINT_PREVIEW_TEMPLATE_ID;
+
+  console.log(`[print-preview] drawing the print file on the mug (template ${templateId})`);
+
+  return renderMockup(
+    {
+      shop,
+      mapping: {
+        id: mapping?.id,
+        gelatoTemplateId: templateId,
+        gelatoPlaceholderName: PRINT_PREVIEW_PLACEHOLDER,
+        layers: [],
+      },
+      artworkUrl,
+      // Every word is already in the print file.
+      textValues: {},
+      variantTitle,
+      timeoutMs,
+    },
+    { store },
+  );
 }

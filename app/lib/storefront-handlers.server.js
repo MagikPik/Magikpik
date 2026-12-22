@@ -43,7 +43,7 @@ import { generateArtwork } from "./generation.server.js";
 import { renderGelatoMockup } from "./gelato-mockup.server.js";
 import {
   previewsFromPrintFile,
-  renderPrintFilePreview,
+  renderPrintFileMockup,
 } from "./print-file-preview.server.js";
 import {
   FULFILMENT_TTL_MS,
@@ -672,21 +672,25 @@ export async function storefrontMockupAction({ request }) {
     jobEntry.promise = (async () => {
       try {
         // Gelato draws nothing for wording set in the client's uploaded fonts;
-        // those designs print from our own file, so they preview from it too.
+        // those designs print from our own file, so Gelato is shown that file
+        // on a plain mug instead.
         if (previewsFromPrintFile(mapping)) {
-          console.log(`[MOCKUP-ACTION] 🖨️ Building preview from the print file for: ${jobKey}`);
+          console.log(`[MOCKUP-ACTION] 🖨️ Drawing the print file on the mug for: ${jobKey}`);
         } else {
           console.log(`[MOCKUP-ACTION] 🚀 Starting Gelato mockup generation for: ${jobKey}`);
         }
         const result = previewsFromPrintFile(mapping)
-          ? await renderPrintFilePreview(
+          ? await renderPrintFileMockup(
             {
               shop: auth.shop,
               mapping,
               artworkKey: log.outputAssetId,
               textValues: body?.text,
+              variantTitle: toTrimmedString(body?.variantTitle),
+              baseUrl: appBaseUrl,
+              timeoutMs: 300000,
             },
-            { storePreview: storeMarkedPreview },
+            { store: storeMarkedPreview },
           )
           : await renderGelatoMockup({
           shop: auth.shop,
