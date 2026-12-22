@@ -45,6 +45,7 @@ import {
 import { toTrimmedString } from "./normalize.js";
 import { hasPrintArea, resolvePrintGeometry } from "./print-geometry.js";
 import { unsuppliedImageLayers } from "./print-readiness.js";
+import { printsInside } from "./folded-card.js";
 import { readAsset, storeAsset } from "./storage.server.js";
 import { loadPrintFont, textOutlinePath } from "./text-outline.server.js";
 
@@ -656,6 +657,24 @@ export async function composePrintFile(
       prefix: `printfiles/${toTrimmedString(shop) || "shop"}`,
     });
 
+    // A folded card also prints its inside, which MagikPik's cards leave
+    // blank: a white page the size of the outside, for Gelato's "inside" area.
+    let insideKey;
+
+    if (printsInside(mapping?.gelatoProductUid)) {
+      const inside = await sharp({
+        create: { width, height, channels: 3, background: { r: 255, g: 255, b: 255 } },
+      })
+        .withMetadata({ density: geometry.dpi })
+        .png()
+        .toBuffer();
+
+      insideKey = await store(inside, {
+        mimeType: "image/png",
+        prefix: `printfiles/${toTrimmedString(shop) || "shop"}`,
+      });
+    }
+
     // Design elements Gelato declares but nobody has supplied. The file is
     // still produced — a mug printed without its barcode graphic beats an order
     // that never ships — but an incomplete print must never leave here looking
@@ -678,6 +697,7 @@ export async function composePrintFile(
     return {
       ok: true,
       key,
+      ...(insideKey ? { insideKey } : {}),
       mimeType: "image/png",
       width,
       height,

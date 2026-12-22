@@ -234,6 +234,50 @@ test("ensurePrintFile re-signs an existing print file against the current host",
   });
 });
 
+test("ensurePrintFile re-signs a folded card's inside page too", async () => {
+  await withCompositing("true", async () => {
+    const deps = makeDeps({ orderReviewEnabled: true, composeResults: [COMPOSED] });
+
+    const result = await ensurePrintFile({
+      shop: SHOP,
+      record: {
+        customizationId: "cust_1",
+        requestPayload: {
+          target: {
+            printFileKey: "printfiles/s/old.png",
+            insideFileKey: "printfiles/s/inside.png",
+            insideUrl: "https://old-host.example.com/uploads/printfiles/s/inside.png?exp=1&sig=x",
+          },
+        },
+      },
+      baseUrl: "https://magikpik.example.com",
+      deps,
+    });
+
+    assert.match(
+      result.target.insideUrl,
+      /^https:\/\/magikpik\.example\.com\/uploads\/printfiles\/s\/inside\.png\?exp=\d+&sig=/,
+    );
+  });
+});
+
+test("a folded card's order sends the outside as default and the inside page", async () => {
+  await withCompositing("true", async () => {
+    const deps = makeDeps({
+      orderReviewEnabled: false,
+      composeResults: [{ ...COMPOSED, insideKey: "printfiles/s/inside.png" }],
+    });
+
+    await processOrderCreated({ shop: SHOP, order: order(7201), baseUrl: BASE_URL }, deps);
+
+    const files = deps.calls[0].items[0].files;
+    assert.equal(files.length, 2);
+    assert.match(files[0].url, /printfiles\/s\/p\.png/);
+    assert.equal(files[1].type, "inside");
+    assert.match(files[1].url, /printfiles\/s\/inside\.png/);
+  });
+});
+
 function twoItemOrder(id = 7101) {
   const base = order(id);
   const second = { ...base.line_items[0], id: 9102 };

@@ -174,6 +174,24 @@ async function attachPrintFile({
   target.sourceArtworkUrl = target.artworkUrl;
 
   target.printFileKey = result.key;
+
+  // A folded card's blank inside page goes with it.
+  delete target.insideFileKey;
+  delete target.insideUrl;
+
+  if (toTrimmedString(result.insideKey)) {
+    try {
+      target.insideUrl = buildSignedAssetUrl(result.insideKey, {
+        ttlMs: FULFILMENT_TTL_MS,
+        baseUrl,
+        requireAbsolute: true,
+      });
+      target.insideFileKey = result.insideKey;
+    } catch (error) {
+      console.error("[fulfillment] inside page could not be signed:", error.message);
+    }
+  }
+
   target.printFileHasBackground = Boolean(result.hasBackground);
   target.printFileTextComposited = Boolean(result.textComposited);
   target.artworkUrl = url;
@@ -204,6 +222,14 @@ export async function ensurePrintFile({ shop, record, baseUrl, deps }) {
         baseUrl,
         requireAbsolute: true,
       });
+
+      if (toTrimmedString(target.insideFileKey)) {
+        target.insideUrl = buildSignedAssetUrl(target.insideFileKey, {
+          ttlMs: FULFILMENT_TTL_MS,
+          baseUrl,
+          requireAbsolute: true,
+        });
+      }
     } catch (error) {
       console.error(
         "[fulfillment] print file could not be re-signed:",
@@ -528,6 +554,7 @@ export async function submitClaimedItems({
           artworkUrl: target.artworkUrl,
           placeholderName: target.placeholderName,
           printAreaName: target.printAreaName,
+          insideUrl: target.insideUrl,
           quantity: payload.quantity || record.quantity || 1,
         }),
       );
