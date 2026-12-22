@@ -121,3 +121,42 @@ test("an unknown or unsafe font file is refused, never substituted", () => {
   assert.throws(() => loadPrintFont("NoSuchFace.ttf"), /not available/);
   assert.throws(() => loadPrintFont("../../package.json"), /not available/);
 });
+
+// Gelato's "fit" boxes: the wording wraps, and is set smaller until every line
+// sits inside the box, so a long message never runs off the box onto the
+// photos or off the mug. Taken from the 3D Cartoon Portrait design, whose
+// "Name" box (73.8 x 29.9 mm, 33pt Fredoka One) is too small for its own
+// sample wording at full size.
+test("a fit box shrinks wrapped wording until it fits the box, centred in its height", () => {
+  const font = loadPrintFont("FredokaOne-Regular.ttf");
+  const size = 33.13175617396862 * PT_TO_MM;
+  const box = { width: 73.8, height: 29.9 };
+  const text = "Add name(s) or a message";
+
+  const full = layoutText(font, text, { size, ...box, align: "center", wrap: "words" });
+  assert.ok(full.lines.length * 1.13 * size > box.height, "too tall at full size");
+
+  const fit = layoutText(font, text, { size, ...box, align: "center", wrap: "fit" });
+  const step = 1.13 * fit.size;
+  const used = fit.lines.length * step;
+
+  assert.ok(fit.size < size);
+  assert.ok(used <= box.height + 1e-6, "fits the height");
+  assert.ok(fit.lines.every((line) => line.width <= box.width + 1e-6), "fits the width");
+  // As large as it can be: a little larger would not fit.
+  const bigger = layoutText(font, text, { size: fit.size * 1.02, ...box, align: "center", wrap: "words" });
+  assert.ok(bigger.lines.length * 1.13 * fit.size * 1.02 > box.height);
+  // Centred top to bottom.
+  const top = fit.lines[0].baseline - 0.879 * fit.size;
+  assert.ok(Math.abs(top - (box.height - used) / 2) < 1e-6);
+});
+
+test("wording that already fits a fit box keeps the design's size", () => {
+  const font = loadPrintFont("Courgette-Regular.ttf");
+  const size = 30 * PT_TO_MM;
+  const words = layoutText(font, "Jo", { size, width: 60, height: 40, wrap: "words" });
+  const fit = layoutText(font, "Jo", { size, width: 60, height: 40, wrap: "fit" });
+
+  assert.equal(fit.size, size);
+  assert.deepEqual(fit.lines.map((l) => l.text), words.lines.map((l) => l.text));
+});

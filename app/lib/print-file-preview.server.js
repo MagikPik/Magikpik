@@ -8,8 +8,9 @@
  * so Gelato shows it on the mug, in the customer's colour: what the customer
  * approves is exactly what prints.
  *
- * Only for designs whose every text layer is set in the exact-font engine
- * (print.text.engine "outline"); every other design keeps its own template.
+ * Only for designs Gelato cannot draw: every text layer is set in the
+ * exact-font engine (print.text.engine "outline") and the customer's own text
+ * is in a font the client uploaded. Every other design keeps its own template.
  */
 
 import sharpDefault from "sharp";
@@ -30,12 +31,27 @@ import { readAsset, storeAsset as storeAssetDefault } from "./storage.server.js"
 export const PRINT_PREVIEW_TEMPLATE_ID = "66b827b4-02e8-4a30-aade-fe367881801e";
 const PRINT_PREVIEW_PLACEHOLDER = "Client image";
 
+/** The faces the client uploaded to Gelato, which its previews cannot set. */
+export const CLIENT_UPLOADED_FONT_FILES = Object.freeze([
+  "PlayfairDisplaySC-Black.ttf",
+  "Oswald-Variable-client.ttf",
+  "Montserrat-SemiBold.ttf",
+]);
+
 export function previewsFromPrintFile(mapping) {
   if (!mapping || !hasPrintArea(resolvePrintGeometry(mapping))) return false;
 
   const texts = normalizeLayers(mapping.layers).filter((layer) => layer.type === LAYER_TYPES.TEXT);
 
-  return texts.length > 0 && texts.every((layer) => layer.print?.text?.engine === "outline");
+  return (
+    texts.length > 0 &&
+    texts.every((layer) => layer.print?.text?.engine === "outline") &&
+    texts.some(
+      (layer) =>
+        layer.editable !== false &&
+        CLIENT_UPLOADED_FONT_FILES.includes(layer.print?.text?.fontFile),
+    )
+  );
 }
 
 /**

@@ -25,6 +25,8 @@
  * "fit-one-line" boxes never wrap; a line wider than the box is drawn smaller
  * until it fits, centred in the box's height. In a wrapping box a single word
  * wider than the box is likewise drawn smaller, rather than spill out of it.
+ * "fit" boxes wrap, and are set smaller until every line fits the box's
+ * height too, centred top to bottom.
  *
  * All lengths here are in one caller-chosen unit (mm in tests, px in print).
  */
@@ -44,6 +46,11 @@ export const PRINT_FONT_DIR = path.resolve(HERE, "..", "..", "assets", "print-fo
 export const PRINT_FONT_FILES = Object.freeze([
   "Anton-Regular.ttf",
   "Bangers-Regular.ttf",
+  "Cinzel-Black.ttf",
+  "Cinzel-Bold.ttf",
+  "Courgette-Regular.ttf",
+  "FredokaOne-Regular.ttf",
+  "LuckiestGuy-Regular.ttf",
   "Montserrat-Regular.ttf",
   "Montserrat-SemiBold.ttf",
   "Oswald-Regular.ttf",
@@ -119,7 +126,7 @@ function wrapParagraph(font, paragraph, size, width, letterSpacing) {
  * @param {string} text
  * @param {{ size: number, width: number, height?: number, align?: string,
  *           letterSpacing?: number, lineHeight?: number,
- *           wrap?: "words" | "fit-one-line" }} options
+ *           wrap?: "words" | "fit" | "fit-one-line" }} options
  *   size and width in the caller's unit; letterSpacing in em.
  * @returns {{ size: number, lines: { text: string, x: number,
  *             baseline: number, width: number }[] }}
@@ -167,9 +174,30 @@ export function layoutText(font, text, options) {
 
     if (widestWord > width) size = (size * width) / widestWord;
 
-    texts = paragraphs.flatMap((paragraph) =>
-      wrapParagraph(font, paragraph, size, width, letterSpacing),
-    );
+    const wrapAt = (s) =>
+      paragraphs.flatMap((paragraph) => wrapParagraph(font, paragraph, s, width, letterSpacing));
+    const tallness = (s) => wrapAt(s).length * LINE_STEP_EM * s * lineHeight;
+
+    // "fit": also set smaller until the wrapped lines fit the box's height,
+    // as large as they can be, and centred top to bottom.
+    if (wrap === "fit" && Number.isFinite(height) && height > 0) {
+      if (tallness(size) > height + 1e-9) {
+        let low = 0;
+        let high = size;
+
+        for (let i = 0; i < 40; i += 1) {
+          const mid = (low + high) / 2;
+          if (tallness(mid) <= height) low = mid;
+          else high = mid;
+        }
+
+        size = low;
+      }
+
+      offsetY = (height - tallness(size)) / 2;
+    }
+
+    texts = wrapAt(size);
   }
 
   const step = LINE_STEP_EM * size * lineHeight;

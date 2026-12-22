@@ -509,47 +509,19 @@ export async function composePrintFile(
       height: Math.max(1, height - geometry.safeInset * 2),
     };
 
-    const slots = artworkSlotsEnabled(env) ? artworkSlotLayers(mapping) : [];
-
-    if (slots.length > 0) {
-      for (const slot of slots) {
-        const overlay = await slotOverlay(
-          sharp,
-          artwork,
-          slot,
-          box,
-          geometry.safeInset,
-          { width, height },
-        );
-
-        if (overlay) layers.push(overlay);
-      }
-    } else {
-      layers.push({
-        input: await sharp(artwork).resize(width, height, { fit: "cover" }).toBuffer(),
-        top: 0,
-        left: 0,
-      });
-    }
-
-    // Fixed image layers sit OVER the artwork: a logo, a barcode or a block of
-    // set wording is part of the design, not something the customer's photo
-    // should cover. Painted in the stack order the merchant arranged.
-    //
     // A layer whose artwork cannot be read is recorded and skipped rather than
     // failing the order — an incomplete print is bad, no print at all is worse,
     // and either way the reason is on the record.
-
     const missingLayers = [];
 
-    for (const layer of fixedImageLayers(printMapping.layers)) {
+    const drawFixed = async (layer) => {
       let artwork = null;
 
       try {
         artwork = await read(layer.imageKey);
       } catch {
         missingLayers.push(layer.name);
-        continue;
+        return;
       }
 
       const layerWidth = Math.max(1, Math.round(layer.width * box.width));
@@ -573,6 +545,49 @@ export async function composePrintFile(
         left: Math.round(geometry.safeInset + layer.x * box.width),
         top: Math.round(geometry.safeInset + layer.y * box.height),
       });
+    };
+
+    // Pictures the design stacks below its photo slots (a background) go
+    // down first; read from the placed layers, before normalising drops the
+    // print-only mark.
+    const underNames = new Set(
+      (printMapping.layers || []).filter((layer) => layer?.under === true).map((layer) => layer.name),
+    );
+    const fixedLayers = fixedImageLayers(printMapping.layers);
+
+    for (const layer of fixedLayers.filter((l) => underNames.has(l.name))) {
+      await drawFixed(layer);
+    }
+
+    const slots = artworkSlotsEnabled(env) ? artworkSlotLayers(mapping) : [];
+
+    if (slots.length > 0) {
+      for (const slot of slots) {
+        const overlay = await slotOverlay(
+          sharp,
+          artwork,
+          slot,
+          box,
+          geometry.safeInset,
+          { width, height },
+        );
+
+        if (overlay) layers.push(overlay);
+      }
+    } else {
+      layers.push({
+        input: await sharp(artwork).resize(width, height, { fit: "cover" }).toBuffer(),
+        top: 0,
+        left: 0,
+      });
+    }
+
+    // Every other fixed image layer sits OVER the artwork: a logo, a barcode or
+    // a block of set wording is part of the design, not something the
+    // customer's photo should cover. Painted in the stack order the merchant
+    // arranged.
+    for (const layer of fixedLayers.filter((l) => !underNames.has(l.name))) {
+      await drawFixed(layer);
     }
 
     const withText = textCompositingEnabled(env);
