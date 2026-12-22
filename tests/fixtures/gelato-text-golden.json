@@ -1,0 +1,252 @@
+{
+ "source": "Gelato design export, text layers in client-uploaded fonts: bbox [x1,x2,y1,y2] in mm of the outline Gelato stores for the sample text, relative to the layer box.",
+ "layers": [
+  {
+   "design": "Personalised Fashion Icon Magazine Cover Mug for Her",
+   "layer": "Name",
+   "fontFile": "PlayfairDisplaySC-Black.ttf",
+   "text": "Name",
+   "fontSizePt": 28,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "center",
+   "wrapping": "fit-one-line",
+   "width": 57.2216,
+   "height": 11.1619,
+   "bbox": [
+    14.81,
+    42.31,
+    1.69,
+    8.73
+   ]
+  },
+  {
+   "design": "Personalised Fashion Icon Magazine Cover Mug for Him",
+   "layer": "Name",
+   "fontFile": "PlayfairDisplaySC-Black.ttf",
+   "text": "Name",
+   "fontSizePt": 29,
+   "lineHeight": 1,
+   "letterSpacing": 20,
+   "align": "center",
+   "wrapping": null,
+   "width": 56.5714,
+   "height": 11.5605,
+   "bbox": [
+    13.68,
+    42.78,
+    1.75,
+    9.05
+   ]
+  },
+  {
+   "design": "Personalised World's Bast Dad Superhero Mug",
+   "layer": "Timeless stye (fixed)",
+   "fontFile": "Montserrat-SemiBold.ttf",
+   "text": "WORLD'S\nBEST\nDAD!",
+   "fontSizePt": 19,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "center",
+   "wrapping": null,
+   "width": 53,
+   "height": 22.7224,
+   "bbox": [
+    9.95,
+    42.99,
+    1.13,
+    21.09
+   ]
+  },
+  {
+   "design": "Personalised World's Bast Dad Superhero Mug",
+   "layer": "Top text (fixed)",
+   "fontFile": "Montserrat-SemiBold.ttf",
+   "text": " \nsurviving the kids!",
+   "fontSizePt": 12,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "left",
+   "wrapping": null,
+   "width": 24.8562,
+   "height": 14.351,
+   "bbox": [
+    0.05,
+    19.67,
+    5.24,
+    13.32
+   ]
+  },
+  {
+   "design": "Personalised World's Bast Dad Superhero Mug",
+   "layer": "Bottom text (fixed)",
+   "fontFile": "Montserrat-SemiBold.ttf",
+   "text": "\nan empty coffee mug",
+   "fontSizePt": 12,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "right",
+   "wrapping": null,
+   "width": 26.5314,
+   "height": 14.351,
+   "bbox": [
+    1.66,
+    26.55,
+    5.75,
+    14.14
+   ]
+  },
+  {
+   "design": "Personalised Rock Star Legend Mug For Her",
+   "layer": "Timeless stye (fixed)",
+   "fontFile": "Oswald-Variable-client.ttf",
+   "text": "ONE OF A KIND",
+   "fontSizePt": 16,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "center",
+   "wrapping": null,
+   "width": 52.2419,
+   "height": 6.3782,
+   "bbox": [
+    11.21,
+    41.04,
+    0.35,
+    5.01
+   ]
+  },
+  {
+   "design": "Personalised Rock Star Legend Mug For Her",
+   "layer": "Since (fixed)",
+   "fontFile": "Oswald-Variable-client.ttf",
+   "text": "SINCE",
+   "fontSizePt": 16,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "right",
+   "wrapping": null,
+   "width": 26,
+   "height": 6.3782,
+   "bbox": [
+    13.97,
+    25.84,
+    0.35,
+    5.01
+   ]
+  },
+  {
+   "design": "Personalised Rock Star Legend Mug For Her",
+   "layer": "Year",
+   "fontFile": "Oswald-Variable-client.ttf",
+   "text": "[YEAR]",
+   "fontSizePt": 16,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "left",
+   "wrapping": null,
+   "width": 20.7611,
+   "height": 6.3782,
+   "bbox": [
+    0.36,
+    14.03,
+    0.39,
+    6
+   ]
+  },
+  {
+   "design": "Personalised Superhero Mug for Her",
+   "layer": "Timeless stye (fixed)",
+   "fontFile": "Montserrat-SemiBold.ttf",
+   "text": "OUR HERO",
+   "fontSizePt": 13,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "center",
+   "wrapping": null,
+   "width": 52.6909,
+   "height": 5.1823,
+   "bbox": [
+    13.5,
+    39.19,
+    0.78,
+    4.08
+   ]
+  },
+  {
+   "design": "Personalised Superhero Mug for Her",
+   "layer": "Since (fixed)",
+   "fontFile": "Montserrat-SemiBold.ttf",
+   "text": "SINCE",
+   "fontSizePt": 13,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "right",
+   "wrapping": null,
+   "width": 26,
+   "height": 5.1823,
+   "bbox": [
+    11.69,
+    25.77,
+    0.78,
+    4.08
+   ]
+  },
+  {
+   "design": "Personalised Superhero Mug for Her",
+   "layer": "Top text (fixed)",
+   "fontFile": "Montserrat-SemiBold.ttf",
+   "text": " \nsurviving Mondays",
+   "fontSizePt": 12,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "left",
+   "wrapping": null,
+   "width": 24.8562,
+   "height": 14.351,
+   "bbox": [
+    0.09,
+    19.67,
+    5.24,
+    14.14
+   ]
+  },
+  {
+   "design": "Personalised Superhero Mug for Her",
+   "layer": "Year",
+   "fontFile": "Montserrat-SemiBold.ttf",
+   "text": "[YEAR]",
+   "fontSizePt": 13,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "left",
+   "wrapping": null,
+   "width": 20.7611,
+   "height": 5.1823,
+   "bbox": [
+    0.43,
+    15.67,
+    0.63,
+    4.92
+   ]
+  },
+  {
+   "design": "Personalised World's Best Mom Superhero Mug, 11 Oz Ceramic",
+   "layer": "Timeless stye (fixed)",
+   "fontFile": "Montserrat-SemiBold.ttf",
+   "text": "WORLD'S\nBEST\nMOM!",
+   "fontSizePt": 16,
+   "lineHeight": 1,
+   "letterSpacing": 0,
+   "align": "center",
+   "wrapping": null,
+   "width": 53,
+   "height": 19.1347,
+   "bbox": [
+    12.57,
+    40.39,
+    0.95,
+    17.78
+   ]
+  }
+ ]
+}

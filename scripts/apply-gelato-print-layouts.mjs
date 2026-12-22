@@ -1,0 +1,173 @@
+/**
+ * Write designs' print layouts from the client's Gelato design export.
+ *
+ * Reads the saved Gelato designs (design-backups/gelato-export), converts each
+ * named template with convertGelatoDesign, and writes the result onto the
+ * matching product mappings. Only `layer.print` and `printFileRequirements`
+ * change; storefront positions, wording and every other field stay as they
+ * are, and the script checks that before and after writing.
+ *
+ *   node scripts/apply-gelato-print-layouts.mjs 40739d15 3d489f09            # dry run
+ *   node scripts/apply-gelato-print-layouts.mjs 40739d15 3d489f09 --write    # write
+ *
+ * Templates are named by their Gelato template id (a prefix is enough).
+ * Environment: DATABASE_URL for the database; S3_* for the bucket the logos
+ * are uploaded to. `--env <file>` loads one more env file over `.env`
+ * (e.g. `--env .env.live`).
+ *
+ * Writing:
+ *   - refuses any design the converter cannot place completely;
+ *   - uploads each logo once, from the export's assets folder, at full size;
+ *   - saves every row it is about to change to design-backups/ first;
+ *   - re-reads each row afterwards and fails loudly if it differs.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+import dotenv from "dotenv";
+
+const args = process.argv.slice(2);
+const write = args.includes("--write");
+const envIndex = args.indexOf("--env");
+const envFile = envIndex >= 0 ? args[envIndex + 1] : null;
+const prefixes = args.filter((arg, i) => !arg.startsWith("--") && !(envIndex >= 0 && i === envIndex + 1));
+
+dotenv.config({ path: ".env" });
+if (envFile) dotenv.config({ path: envFile, override: true });
+
+const { PrismaClient } = await import("@prisma/client");
+const { convertGelatoDesign } = await import("../app/lib/gelato-print-layout.js");
+const { normalizeLayers } = await import("../app/lib/layers.js");
+
+const EXPORT_DIR = path.resolve("design-backups", "gelato-export");
+const exported = JSON.parse(
+  fs.readFileSync(path.join(EXPORT_DIR, "magikpik-gelato-designs.json"), "utf8"),
+);
+
+if (prefixes.length === 0) {
+  console.error("Name at least one Gelato template id.");
+  process.exit(1);
+}
+
+/** A layer without its print placement: what must never change. */
+const storefront = ({ print, ...rest }) => rest;
+
+const prisma = new PrismaClient();
+const uploaded = new Map();
+let failed = false;
+
+async function logoKey(imageId, shop) {
+  if (uploaded.has(imageId)) return uploaded.get(imageId);
+
+  const file = fs.readdirSync(path.join(EXPORT_DIR, "assets")).find((name) => name.startsWith(imageId));
+  if (!file) throw new Error(`Logo ${imageId} is not in the export's assets folder.`);
+
+  const { storeAsset } = await import("../app/lib/storage.server.js");
+  const key = await storeAsset(fs.readFileSync(path.join(EXPORT_DIR, "assets", file)), {
+    mimeType: "image/png",
+    prefix: `layers/${shop.replace(/\./g, "_")}`,
+  });
+
+  uploaded.set(imageId, key);
+  return key;
+}
+
+try {
+  const plans = [];
+
+  for (const prefix of prefixes) {
+    const template = exported.templates.find((t) => t.templateId.startsWith(prefix));
+    if (!template) throw new Error(`No exported Gelato design for template ${prefix}.`);
+    if (!template.variants?.[0]?.design?.structure) {
+      throw new Error(`The export holds no design for ${template.title || prefix} (${template.error || "no variants"}).`);
+    }
+
+    // All colour variants share one layout (checked); the first is the design.
+    const page = JSON.parse(template.variants[0].design.structure).spreads[0].pages[0];
+    const rows = await prisma.productMapping.findMany({
+      where: { gelatoTemplateId: template.templateId },
+    });
+
+    if (rows.length === 0) {
+      console.log(`- ${template.title}: no product uses this template, skipped`);
+      continue;
+    }
+
+    for (const row of rows) {
+      const layers = normalizeLayers(row.layers);
+      const { layers: next, printFileRequirements, report } = convertGelatoDesign(
+        page.groups.media,
+        layers,
+        { sheetMm: { width: page.width, height: page.height } },
+      );
+
+      if (!report.ok) {
+        failed = true;
+        console.log(`✗ ${template.title} (${row.id}) cannot be placed completely:`, JSON.stringify(report));
+        continue;
+      }
+
+      plans.push({ template, row, layers, next, printFileRequirements, report });
+      console.log(
+        `✓ ${template.title} (${row.id}): ${report.matched.length} layers placed, ` +
+          `${report.logos.length} logo(s), sheet ${printFileRequirements}` +
+          (row.printFileRequirements && row.printFileRequirements !== printFileRequirements
+            ? ` (was ${row.printFileRequirements})`
+            : ""),
+      );
+    }
+  }
+
+  if (failed) throw new Error("Nothing written: at least one design cannot be placed completely.");
+  if (!write) {
+    console.log("\nDry run. Add --write to write these layouts.");
+  } else if (plans.length > 0) {
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backup = path.resolve("design-backups", `print-layouts-before-${stamp}.json`);
+    fs.writeFileSync(
+      backup,
+      JSON.stringify(
+        plans.map(({ row }) => ({ id: row.id, printFileRequirements: row.printFileRequirements, layers: row.layers })),
+        null,
+        1,
+      ),
+    );
+    console.log(`\nBacked up ${plans.length} design(s) to ${backup}`);
+
+    for (const plan of plans) {
+      const logos = Object.fromEntries(
+        await Promise.all(
+          plan.report.logos.map(async ({ layerName, imageId }) => [layerName, await logoKey(imageId, plan.row.shop)]),
+        ),
+      );
+      const layers = plan.next.map((layer) =>
+        logos[layer.name] ? { ...layer, print: { ...layer.print, imageKey: logos[layer.name] } } : layer,
+      );
+
+      // Storefront fields are what the converter was given, byte for byte.
+      if (!isDeepStrictEqual(layers.map(storefront), plan.layers.map(storefront))) {
+        throw new Error(`${plan.row.id}: storefront fields would change; nothing more written.`);
+      }
+
+      await prisma.productMapping.update({
+        where: { id: plan.row.id },
+        data: { layers, printFileRequirements: plan.printFileRequirements },
+      });
+
+      const after = await prisma.productMapping.findUnique({ where: { id: plan.row.id } });
+      const same =
+        after.printFileRequirements === plan.printFileRequirements &&
+        isDeepStrictEqual(normalizeLayers(after.layers), normalizeLayers(layers));
+
+      if (!same) throw new Error(`${plan.row.id}: re-read does not match what was written.`);
+      console.log(`  written and verified: ${plan.template.title} (${plan.row.id})`);
+    }
+  }
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+} finally {
+  await prisma.$disconnect();
+}

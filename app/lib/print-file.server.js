@@ -46,6 +46,7 @@ import { toTrimmedString } from "./normalize.js";
 import { hasPrintArea, resolvePrintGeometry } from "./print-geometry.js";
 import { unsuppliedImageLayers } from "./print-readiness.js";
 import { readAsset, storeAsset } from "./storage.server.js";
+import { loadPrintFont, textOutlinePath } from "./text-outline.server.js";
 
 export const PRINT_FILE_ERRORS = {
   NO_PRINT_AREA: "NO_PRINT_AREA",
@@ -148,7 +149,13 @@ export function artworkSlotLayers(mapping) {
         layer.name !== backgroundName &&
         hasFullPrintBox(layer),
     )
-    .map(printPlacedLayer);
+    .map(printPlacedLayer)
+    // A photo the design prints twice (Gelato fills every placeholder that
+    // shares a name) carries its other slots as `repeat`.
+    .flatMap((layer) => [
+      layer,
+      ...(layer.repeat || []).map((slot) => ({ ...layer, rotation: 0, ...slot, repeat: undefined })),
+    ]);
 }
 
 function hasFullPrintBox(layer) {
@@ -267,6 +274,13 @@ export function buildTextOverlaySvg(mapping, textValues, geometry) {
       const content =
         toTrimmedString(values[layer.name]) || toTrimmedString(layer.text?.content);
 
+      if (layer.text.engine === "outline") {
+        // Fixed wording is kept exactly as the design sets it, blank lines too.
+        const wording = toTrimmedString(values[layer.name]) || layer.text.content || "";
+
+        return wording.trim() ? outlineTextSvg(layer, wording, { safeInset, boxWidth, boxHeight }) : "";
+      }
+
       if (!content) return "";
 
       const fontSize = Math.max(1, Math.round(layer.text.fontSize * boxWidth));
@@ -314,6 +328,46 @@ export function buildTextOverlaySvg(mapping, textValues, geometry) {
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
     drawn.join("") +
     `</svg>`
+  );
+}
+
+/**
+ * One text layer as outlines from its own font file (text-outline.server.js).
+ *
+ * Throws when the face is not shipped: the print file then fails and the order
+ * waits, rather than printing the customer's words in another typeface.
+ */
+function outlineTextSvg(layer, wording, { safeInset, boxWidth, boxHeight }) {
+  const font = loadPrintFont(layer.text.fontFile);
+
+  const left = safeInset + layer.x * boxWidth;
+  const top = safeInset + layer.y * boxHeight;
+  const width = layer.width * boxWidth;
+  const height = layer.height * boxHeight;
+
+  const { d, size } = textOutlinePath(font, wording, {
+    size: layer.text.fontSize * boxWidth,
+    width,
+    height,
+    align: layer.text.align,
+    letterSpacing: layer.text.letterSpacing || 0,
+    lineHeight: layer.text.lineHeight || 1,
+    wrap: layer.text.wrap || "words",
+  });
+
+  if (!d) return "";
+
+  const rotate = layer.rotation
+    ? ` rotate(${layer.rotation} ${(width / 2).toFixed(2)} ${(height / 2).toFixed(2)})`
+    : "";
+
+  const stroke = layer.text.strokeColor
+    ? ` stroke="${escapeXml(layer.text.strokeColor)}" stroke-width="${(layer.text.strokeWidth * size).toFixed(3)}"`
+    : "";
+
+  return (
+    `<path transform="translate(${left.toFixed(2)} ${top.toFixed(2)})${rotate}"` +
+    ` fill="${escapeXml(layer.text.color || "#000000")}"${stroke} d="${d}"/>`
   );
 }
 
@@ -540,6 +594,8 @@ export async function composePrintFile(
               .filter(
                 (layer) =>
                   layer.type === LAYER_TYPES.TEXT &&
+                  // Outline text never goes through the font lookup.
+                  layer.text.engine !== "outline" &&
                   availability.missing.includes(primaryFamily(layer.text.fontFamily)),
               )
               .map((layer) => layer.text.fontFamily),
