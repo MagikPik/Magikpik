@@ -12,6 +12,7 @@
  * fields of every layer are returned exactly as they came in.
  */
 
+import { normalizeLayer } from "./layers.js";
 import { BLEED_MM, SAFE_AREA_MM } from "./print-geometry.js";
 
 const PT_TO_MM = 25.4 / 72;
@@ -25,6 +26,11 @@ const GELATO_FONTS = [
   // Gelato's own library.
   ["Anton-Regular", "Anton-Regular.ttf"],
   ["Bangers-Regular", "Bangers-Regular.ttf"],
+  ["Cinzel-Black", "Cinzel-Black.ttf"],
+  ["Cinzel-Bold", "Cinzel-Bold.ttf"],
+  ["Courgette-Regular", "Courgette-Regular.ttf"],
+  ["FredokaOne-Regular", "FredokaOne-Regular.ttf"],
+  ["LuckiestGuy-Regular", "LuckiestGuy-Regular.ttf"],
   ["Montserrat-Regular", "Montserrat-Regular.ttf"],
   ["Oswald-Regular", "Oswald-Regular.ttf"],
   ["PlayfairDisplay-Italic", "PlayfairDisplay-Italic.ttf"],
@@ -54,6 +60,14 @@ const squash = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toLowe
 
 const isLogo = (name) => /logo|\(fixed\)/i.test(String(name || ""));
 
+/** Part of the design, not a photo slot: a logo, laurels, a background. */
+const isFurniture = (name) => isLogo(name) || /background/i.test(String(name || ""));
+
+const sameName = (a, b) => squash(a) === squash(b);
+
+/** "top" before anything else before "bottom": how a design names its rows. */
+const rowRank = (name) => (/top/i.test(name) ? 0 : /bottom/i.test(name) ? 2 : 1);
+
 /**
  * @param {object[]} media   the page's `groups.media` from the Gelato design
  * @param {object[]} layers  the design's stored layers
@@ -67,13 +81,28 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
   const inset = BLEED_MM + SAFE_AREA_MM;
   const box = { width: sheetMm.width - inset * 2, height: sheetMm.height - inset * 2 };
 
-  const toBox = (m) => ({
-    x: (m.x - inset) / box.width,
-    y: (m.y - inset) / box.height,
-    width: m.width / box.width,
-    height: m.height / box.height,
-    ...(wrapAngle(m.r) ? { rotation: wrapAngle(m.r) } : {}),
-  });
+  // Gelato turns a box about its top-left corner (x, y); the print turns it
+  // about its centre. So the box is moved to where Gelato's turn puts its
+  // centre: same place on the mug, same angle.
+  const toBox = (m) => {
+    const angle = wrapAngle(m.r);
+    let { x, y } = m;
+
+    if (angle) {
+      const rad = (angle * Math.PI) / 180;
+      const [hw, hh] = [m.width / 2, m.height / 2];
+      x = m.x + hw * Math.cos(rad) - hh * Math.sin(rad) - hw;
+      y = m.y + hw * Math.sin(rad) + hh * Math.cos(rad) - hh;
+    }
+
+    return {
+      x: (x - inset) / box.width,
+      y: (y - inset) / box.height,
+      width: m.width / box.width,
+      height: m.height / box.height,
+      ...(angle ? { rotation: angle } : {}),
+    };
+  };
 
   const report = {
     ok: false,
@@ -82,6 +111,7 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
     unmatchedLayers: [],
     missingFonts: [],
     logos: [],
+    added: [],
   };
 
   const gelatoTexts = media.filter((m) => m.type === "text");
@@ -100,7 +130,7 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
 
   // Text: by name, then by wording.
   for (const layer of textLayers) {
-    const hit = gelatoTexts.find((m) => !used.has(m) && m.name === layer.name);
+    const hit = gelatoTexts.find((m) => !used.has(m) && sameName(m.name, layer.name));
     if (hit) claim(layer, [hit]);
   }
   for (const layer of textLayers.filter((l) => !assigned.has(l.name))) {
@@ -109,13 +139,25 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
     if (hits.length === 1) claim(layer, hits);
   }
 
+  // Customer text boxes renamed on one side ("Text" for "Name", "Name 1" and
+  // "Name 2" for "Name (Top)" and "Name (Bottom)"): paired when the leftovers
+  // agree in number, top to bottom.
+  const looseTexts = textLayers.filter((l) => !assigned.has(l.name) && l.editable !== false);
+  const looseGelatoTexts = gelatoTexts.filter((m) => !used.has(m) && !/\(fixed\)/i.test(m.name));
+  if (looseTexts.length > 0 && looseTexts.length === looseGelatoTexts.length) {
+    const ours = [...looseTexts].sort((a, b) => rowRank(a.name) - rowRank(b.name));
+    const theirs = [...looseGelatoTexts].sort((a, b) => a.y - b.y);
+    const ordered = ours.length === 1 || ours.every((l) => rowRank(l.name) !== 1);
+    if (ordered) ours.forEach((layer, i) => claim(layer, [theirs[i]]));
+  }
+
   // Photos: every slot sharing the layer's name, else whatever slots are left
   // when exactly one photo layer is unplaced.
-  const slots = gelatoImages.filter((m) => !isLogo(m.name));
+  const slots = gelatoImages.filter((m) => !isFurniture(m.name));
   const photoLayers = imageLayers.filter((layer) => layer.editable !== false);
 
   for (const layer of photoLayers) {
-    const hits = slots.filter((m) => !used.has(m) && m.name === layer.name);
+    const hits = slots.filter((m) => !used.has(m) && sameName(m.name, layer.name));
     if (hits.length) claim(layer, hits);
   }
   const loosePhotos = photoLayers.filter((l) => !assigned.has(l.name));
@@ -123,16 +165,46 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
   if (loosePhotos.length === 1 && looseSlots.length > 0) claim(loosePhotos[0], looseSlots);
 
   // Logos: by name, else the one left over on each side.
-  const logos = gelatoImages.filter((m) => isLogo(m.name));
+  const logos = gelatoImages.filter((m) => isFurniture(m.name));
   const logoLayers = imageLayers.filter((layer) => layer.editable === false);
 
   for (const layer of logoLayers) {
-    const hit = logos.find((m) => !used.has(m) && m.name === layer.name);
+    const hit = logos.find((m) => !used.has(m) && sameName(m.name, layer.name));
     if (hit) claim(layer, [hit]);
   }
-  const looseLogoLayers = logoLayers.filter((l) => !assigned.has(l.name));
-  const looseLogos = logos.filter((m) => !used.has(m));
-  if (looseLogoLayers.length === 1 && looseLogos.length === 1) claim(looseLogoLayers[0], looseLogos);
+  const looseLogos = () => logos.filter((m) => !used.has(m));
+  const looseLogoLayers = () => logoLayers.filter((l) => !assigned.has(l.name));
+  // A logo for a logo, when each side has exactly one left.
+  {
+    const ours = looseLogoLayers().filter((l) => /logo/i.test(l.name));
+    const theirs = looseLogos().filter((m) => /logo/i.test(m.name));
+    if (ours.length === 1 && theirs.length === 1) claim(ours[0], theirs);
+  }
+  if (looseLogoLayers().length === 1 && looseLogos().length === 1) claim(looseLogoLayers()[0], looseLogos());
+
+  // Gelato stacks its media bottom to top; a picture below every photo slot
+  // (a background) prints below the photos too.
+  const photoIndexes = [...assigned.entries()]
+    .filter(([name]) => photoLayers.some((l) => l.name === name))
+    .flatMap(([, items]) => items.map((m) => media.indexOf(m)));
+  const lowestPhoto = photoIndexes.length ? Math.min(...photoIndexes) : Infinity;
+  const under = (m) => media.indexOf(m) < lowestPhoto;
+
+  // A logo is drawn at its image's own rectangle, which Gelato offsets inside
+  // the box (px/py/pw/ph); the transparent margin absorbs the rest.
+  function fixedPrint(m, layerName) {
+    const image = {
+      x: m.x + (Number(m.px) || 0),
+      y: m.y + (Number(m.py) || 0),
+      width: Number(m.pw) || m.width,
+      height: Number(m.ph) || m.height,
+      r: m.r,
+    };
+
+    report.logos.push({ layerName, imageId: m.imageId });
+
+    return { ...toBox(image), ...(under(m) ? { under: true } : {}) };
+  }
 
   const result = layers.map((layer) => {
     const items = assigned.get(layer.name);
@@ -160,7 +232,7 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
         color: m.fill || "#000000",
         letterSpacing: (Number(e.letterSpacing) || 0) / 1000,
         lineHeight: Number(e.lineHeight) || 1,
-        wrap: e.wrapping === "fit-one-line" ? "fit-one-line" : "words",
+        wrap: e.wrapping === "fit-one-line" || e.wrapping === "fit" ? e.wrapping : "words",
       };
 
       // The customer's own wording comes from the order; only set wording
@@ -176,20 +248,8 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
     }
 
     if (layer.editable === false) {
-      // A logo is drawn at its image's own rectangle, which Gelato offsets
-      // inside the box (px/py/pw/ph); the transparent margin absorbs the rest.
       const [m] = items;
-      const image = {
-        x: m.x + (Number(m.px) || 0),
-        y: m.y + (Number(m.py) || 0),
-        width: Number(m.pw) || m.width,
-        height: Number(m.ph) || m.height,
-        r: m.r,
-      };
-
-      report.logos.push({ layerName: layer.name, imageId: m.imageId });
-
-      const print = { ...toBox(image) };
+      const print = fixedPrint(m, layer.name);
       if (layer.print?.imageKey) print.imageKey = layer.print.imageKey;
 
       return { ...layer, print };
@@ -202,6 +262,18 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
 
     return { ...layer, print };
   });
+
+  // Pictures only Gelato's design has (a background): added for print only.
+  // No storefront image, so the product page never draws them.
+  for (const m of looseLogos()) {
+    if (!m.imageId || layers.some((l) => sameName(l.name, m.name))) continue;
+    used.add(m);
+    report.added.push(m.name);
+    result.push({
+      ...normalizeLayer({ type: "image", name: m.name, editable: false }, result.length),
+      print: fixedPrint(m, m.name),
+    });
+  }
 
   report.unmatchedGelato = media
     .filter((m) => (m.type === "text" || m.type === "image") && !used.has(m))

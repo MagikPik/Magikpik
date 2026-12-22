@@ -214,6 +214,9 @@ function normalizePrintPlacement(raw, type) {
     print.imageKey = toTrimmedString(raw.imageKey);
   }
 
+  // Printed beneath the customer's photos (a background), as Gelato stacks it.
+  if (type === LAYER_TYPES.IMAGE && raw.under === true) print.under = true;
+
   if (type === LAYER_TYPES.TEXT && raw.text && typeof raw.text === "object") {
     const text = {};
     const t = raw.text;
@@ -268,7 +271,7 @@ function normalizePrintPlacement(raw, type) {
   return Object.keys(print).length > 0 ? print : null;
 }
 
-const OUTLINE_WRAPS = ["words", "fit-one-line"];
+const OUTLINE_WRAPS = ["words", "fit", "fit-one-line"];
 
 /**
  * Text drawn from a font file as outlines, laid out the way Gelato does it

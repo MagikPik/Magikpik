@@ -133,3 +133,118 @@ test("a design with a layer it cannot place is reported, not written", () => {
   assert.equal(report.ok, false);
   assert.deepEqual(report.unmatchedLayers, ["Mystery"]);
 });
+
+// Small designs built the way the client's other templates are drawn.
+const T = (name, x, y, w, h, extra = {}) => ({
+  type: "text", name, x, y, width: w, height: h, r: 0, fill: "#2c2c2c",
+  extra: { fontFamily: "Courgette-Regular", fontSize: 30, textAlign: "center", text: name, ...extra },
+});
+const I = (name, x, y, w, h, more = {}) => ({ type: "image", name, x, y, width: w, height: h, r: 0, imageId: `id-${name}`, ...more });
+const L = (type, name, editable = true, more = {}) => ({ type, name, editable, x: 0.1, y: 0.1, width: 0.2, height: 0.2, ...more });
+
+test("Gelato's 'fit' boxes keep fitting, and survive normalisation", () => {
+  const { layers, report } = convertGelatoDesign(
+    [I("Image (left)", 0, 2, 75, 96), T("Name", 90, 80, 70, 30, { wrapping: "fit" })],
+    normalizeLayers([L("image", "Image (left)"), L("text", "Name")]),
+  );
+
+  assert.equal(report.ok, true);
+  assert.equal(byName(layers, "Name").print.text.wrap, "fit");
+  assert.equal(byName(normalizeLayers(layers), "Name").print.text.wrap, "fit");
+});
+
+test("names that differ only in capitals are the same layer", () => {
+  const { layers, report } = convertGelatoDesign(
+    [I("Image", 0, 2, 75, 96), T("Name (Bottom)", 77, 55, 50, 12)],
+    normalizeLayers([L("image", "Image"), L("text", "Name (bottom)")]),
+  );
+
+  assert.equal(report.ok, true);
+  assert.ok(byName(layers, "Name (bottom)").print);
+});
+
+test("one renamed text box on each side is paired", () => {
+  const { layers, report } = convertGelatoDesign(
+    [I("Image", 0, 2, 75, 96), T("Text", 90, 80, 70, 25, { text: "Add names or a message" })],
+    normalizeLayers([L("image", "Image"), L("text", "Name", true, { text: { content: "Name" } })]),
+  );
+
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.matched.find(([, ours]) => ours === "Name"), ["Text", "Name"]);
+  assert.ok(byName(layers, "Name").print.text);
+});
+
+test("renamed top and bottom names pair by their height on the mug", () => {
+  // Watercolour couple: Gelato "Name 1" sits above "Name 2".
+  const { layers, report } = convertGelatoDesign(
+    [I("Image", 0, 2, 75, 96), T("Name 2", 77, 55.5, 50, 11.6), T("& (fixed)", 77, 44, 48, 12, { text: "&" }), T("Name 1", 77, 30.8, 49, 11.6)],
+    normalizeLayers([L("image", "Image"), L("text", "& (fixed)", false), L("text", "Name (Top)"), L("text", "Name (Bottom)")]),
+  );
+
+  assert.equal(report.ok, true);
+  assert.ok(byName(layers, "Name (Top)").print.y < byName(layers, "Name (Bottom)").print.y);
+  assert.ok(near(byName(layers, "Name (Top)").print.y, (30.8 - 8) / 84));
+});
+
+test("a background only Gelato has is added for print, under the photos, never on the storefront", () => {
+  const app = normalizeLayers([L("image", "Image (L)"), L("image", "Image (R)"), L("image", "Logo", false, { imageKey: "layers/s/logo.png" })]);
+  const { layers, report } = convertGelatoDesign(
+    [I("Background.png", 70, 2, 64, 96), I("Image (R)", 128, 2, 75, 96), I("Image (L)", 0, 2, 75, 96), I("Logo (fixed)", 91, 90, 22, 8)],
+    app,
+  );
+
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.added, ["Background.png"]);
+
+  const background = byName(layers, "Background.png");
+  assert.equal(background.type, "image");
+  assert.equal(background.editable, false);
+  assert.equal(background.imageKey, "", "nothing for the storefront to draw");
+  assert.equal(background.print.under, true);
+  assert.ok(near(background.print.x, (70 - 8) / 188));
+  assert.ok(report.logos.some((logo) => logo.layerName === "Background.png" && logo.imageId === "id-Background.png"));
+
+  // The design's own layers come first, unchanged, and the logo stays on top.
+  assert.deepEqual(layers.slice(0, 3).map((l) => l.name), ["Image (L)", "Image (R)", "Logo"]);
+  assert.equal(byName(layers, "Logo").print.under, undefined);
+  assert.equal(byName(normalizeLayers(layers), "Background.png").print.under, true);
+});
+
+test("a fixed picture Gelato stacks below the photos prints below them", () => {
+  const { layers } = convertGelatoDesign(
+    [I("Central background (fixed)", 73, 2, 57, 96), I("Image (right)", 128, 2, 75, 96), I("Image (left)", 0, 2, 75, 96), I("Logo (fixed)", 90, 90, 22, 8)],
+    normalizeLayers([L("image", "Central background (fixed)", false), L("image", "Image (right)"), L("image", "Image (left)"), L("image", "Logo (fixed)", false)]),
+  );
+
+  assert.equal(byName(layers, "Central background (fixed)").print.under, true);
+  assert.equal(byName(layers, "Logo (fixed)").print.under, undefined);
+});
+
+// Gelato turns a box about its top-left corner; the print turns it about its
+// centre. The 3D Cartoon Portrait "Name" (r 270 at 87.0, 86.9, 73.8 x 29.9 mm)
+// sits upright in the middle of the mug: centred on (102, 50).
+test("a turned box keeps the place Gelato turns it to", () => {
+  const m = T("Name", 86.98, 86.93, 73.8, 29.9);
+  m.r = 270;
+  const { layers } = convertGelatoDesign(
+    [I("Image", 0, 2, 75, 96), m],
+    normalizeLayers([L("image", "Image"), L("text", "Name")]),
+  );
+  const p = byName(layers, "Name").print;
+  const centre = { x: 8 + (p.x + p.width / 2) * 188, y: 8 + (p.y + p.height / 2) * 84 };
+
+  assert.equal(p.rotation, -90);
+  assert.ok(near(centre.x, 86.98 + 29.9 / 2, 1e-6), `x ${centre.x}`);
+  assert.ok(near(centre.y, 86.93 - 73.8 / 2, 1e-6), `y ${centre.y}`);
+  assert.ok(near(p.width, 73.8 / 188) && near(p.height, 29.9 / 84));
+});
+
+test("a quarter turn the other way pivots the same way", () => {
+  const m = T("Text", 35, 10.3, 79.2, 29);
+  m.r = 90;
+  const { layers } = convertGelatoDesign([I("Image", 0, 2, 75, 96), m], normalizeLayers([L("image", "Image"), L("text", "Text")]));
+  const p = byName(layers, "Text").print;
+
+  assert.ok(near(8 + (p.x + p.width / 2) * 188, 35 - 29 / 2, 1e-6));
+  assert.ok(near(8 + (p.y + p.height / 2) * 84, 10.3 + 79.2 / 2, 1e-6));
+});

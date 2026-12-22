@@ -17,7 +17,7 @@ const { previewsFromPrintFile, renderPrintFileMockup, PRINT_PREVIEW_TEMPLATE_ID 
  * customer's colour, with nothing left for its fonts to get wrong.
  */
 
-const OUTLINE = { engine: "outline", fontFile: "Anton-Regular.ttf", fontSize: 0.05, align: "center", color: "#2c2c2c", wrap: "fit-one-line" };
+const OUTLINE = { engine: "outline", fontFile: "PlayfairDisplaySC-Black.ttf", fontSize: 0.05, align: "center", color: "#2c2c2c", wrap: "fit-one-line" };
 
 function design(overrides = {}) {
   return {
@@ -35,6 +35,26 @@ function design(overrides = {}) {
 
 test("a design whose text is all set in exact fonts previews from its print file", () => {
   assert.equal(previewsFromPrintFile(design()), true);
+});
+
+test("a design whose customer text Gelato can draw keeps Gelato's own preview", () => {
+  // Every text exact-font, but the customer's own in a Gelato library font.
+  const library = design();
+  library.layers[1] = { ...library.layers[1], print: { ...library.layers[1].print, text: { ...OUTLINE, fontFile: "Courgette-Regular.ttf" } } };
+  assert.equal(previewsFromPrintFile(library), false);
+
+  // A client-uploaded font on fixed wording only: Gelato draws that itself.
+  const fixedOnly = design();
+  fixedOnly.layers[1] = library.layers[1];
+  fixedOnly.layers[2] = { ...fixedOnly.layers[2], print: { ...fixedOnly.layers[2].print, text: { ...OUTLINE, fontFile: "Montserrat-SemiBold.ttf", content: "SINCE" } } };
+  assert.equal(previewsFromPrintFile(fixedOnly), false);
+
+  // The client's uploaded faces are the ones that send it to the plain mug.
+  for (const fontFile of ["PlayfairDisplaySC-Black.ttf", "Oswald-Variable-client.ttf", "Montserrat-SemiBold.ttf"]) {
+    const uploaded = design();
+    uploaded.layers[1] = { ...uploaded.layers[1], print: { ...uploaded.layers[1].print, text: { ...OUTLINE, fontFile } } };
+    assert.equal(previewsFromPrintFile(uploaded), true, fontFile);
+  }
 });
 
 test("any other design keeps Gelato's preview", () => {

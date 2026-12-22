@@ -46,6 +46,22 @@ const exported = JSON.parse(
   fs.readFileSync(path.join(EXPORT_DIR, "magikpik-gelato-designs.json"), "utf8"),
 );
 
+// Designs saved one per file (magikpik-template-<id>.json) where the bulk
+// export could not read them; the file name carries the template id prefix.
+for (const file of fs.readdirSync(EXPORT_DIR).filter((name) => /^magikpik-template-\w+\.json$/.test(name))) {
+  const saved = JSON.parse(fs.readFileSync(path.join(EXPORT_DIR, file), "utf8"));
+  const prefix = file.slice("magikpik-template-".length, -".json".length);
+  const variants = (saved.designs || []).filter((d) => d.design?.structure);
+  const index = exported.templates.findIndex((t) => t.templateId.startsWith(prefix));
+  const entry = { templateId: saved.templateId || prefix, title: `template ${prefix}`, variants };
+
+  if (index >= 0 && !exported.templates[index].variants?.[0]?.design?.structure) {
+    exported.templates[index] = { ...exported.templates[index], variants };
+  } else if (index < 0) {
+    exported.templates.push(entry);
+  }
+}
+
 if (prefixes.length === 0) {
   console.error("Name at least one Gelato template id.");
   process.exit(1);
@@ -100,7 +116,7 @@ try {
     // All colour variants share one layout (checked); the first is the design.
     const page = JSON.parse(template.variants[0].design.structure).spreads[0].pages[0];
     const rows = await prisma.productMapping.findMany({
-      where: { gelatoTemplateId: template.templateId },
+      where: { gelatoTemplateId: { startsWith: template.templateId } },
     });
 
     if (rows.length === 0) {
@@ -125,7 +141,9 @@ try {
       plans.push({ template, row, layers, next, printFileRequirements, report });
       console.log(
         `✓ ${template.title} (${row.id}): ${report.matched.length} layers placed, ` +
-          `${report.logos.length} logo(s), sheet ${printFileRequirements}` +
+          `${report.logos.length} logo(s)` +
+          (report.added.length ? `, adds print-only ${report.added.join(", ")}` : "") +
+          `, sheet ${printFileRequirements}` +
           (row.printFileRequirements && row.printFileRequirements !== printFileRequirements
             ? ` (was ${row.printFileRequirements})`
             : ""),
@@ -159,8 +177,16 @@ try {
         logos[layer.name] ? { ...layer, print: { ...layer.print, imageKey: logos[layer.name] } } : layer,
       );
 
-      // Storefront fields are what the converter was given, byte for byte.
-      if (!isDeepStrictEqual(layers.map(storefront), plan.layers.map(storefront))) {
+      // Storefront fields are what the converter was given, byte for byte;
+      // the only new layers are the print-only pictures it reported adding,
+      // with nothing for the storefront to draw.
+      const kept = layers.slice(0, plan.layers.length);
+      const added = layers.slice(plan.layers.length);
+      if (
+        !isDeepStrictEqual(kept.map(storefront), plan.layers.map(storefront)) ||
+        !isDeepStrictEqual(added.map((l) => l.name), plan.report.added) ||
+        added.some((l) => l.imageKey || l.editable !== false || !l.print?.imageKey)
+      ) {
         throw new Error(`${plan.row.id}: storefront fields would change; nothing more written.`);
       }
 
