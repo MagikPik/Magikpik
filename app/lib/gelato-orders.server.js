@@ -224,6 +224,8 @@ export function buildGelatoOrderItem({
   // eslint-disable-next-line no-unused-vars
   placeholderName,
   printAreaName,
+  // A folded card's inside page (Gelato's "inside" print area).
+  insideUrl = "",
   quantity = 1,
 }) {
   const reference = toTrimmedString(itemReferenceId);
@@ -266,6 +268,9 @@ export function buildGelatoOrderItem({
       },
     ],
   };
+
+  const inside = toTrimmedString(insideUrl);
+  if (inside) item.files.push({ type: "inside", url: inside });
 
   // Reference only, so an order can be traced back to the design it came from.
   const templateId = toTrimmedString(gelatoTemplateId);

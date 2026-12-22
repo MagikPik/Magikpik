@@ -46,6 +46,12 @@ const exported = JSON.parse(
   fs.readFileSync(path.join(EXPORT_DIR, "magikpik-gelato-designs.json"), "utf8"),
 );
 
+// The card designs, exported on their own (magikpik-gelato-cards.json).
+const CARDS_FILE = path.join(EXPORT_DIR, "magikpik-gelato-cards.json");
+if (fs.existsSync(CARDS_FILE)) {
+  exported.templates.push(...JSON.parse(fs.readFileSync(CARDS_FILE, "utf8")).templates);
+}
+
 // Designs saved one per file (magikpik-template-<id>.json) where the bulk
 // export could not read them; the file name carries the template id prefix.
 for (const file of fs.readdirSync(EXPORT_DIR).filter((name) => /^magikpik-template-\w+\.json$/.test(name))) {

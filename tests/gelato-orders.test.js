@@ -378,3 +378,33 @@ test("a 5xx from Gelato is marked retryable, a 400 is not", async () => {
     (error) => error.retryable === true,
   );
 });
+
+// Gelato: for a folded card the "default" file is the outside (cover + back),
+// and the inner pages take a file of type "inside"; a product with more than
+// one print area needs a file for each.
+test("a folded card sends its outside as default and its inside page", () => {
+  const item = buildGelatoOrderItem({
+    itemReferenceId: "line-1",
+    gelatoProductUid: "pack_of_folded_cards_qt_10_pcs_pf_a6_upt_300-gsm-110lb-uncoated_cl_4-4_ft_crease-ver_ct_none_prt_none_sft_none_ver",
+    artworkUrl: "https://cdn.example.com/outside.png",
+    insideUrl: "https://cdn.example.com/inside.png",
+    printAreaName: "Back - Front",
+  });
+
+  assert.deepEqual(item.files, [
+    { type: "default", url: "https://cdn.example.com/outside.png" },
+    { type: "inside", url: "https://cdn.example.com/inside.png" },
+  ]);
+});
+
+test("a mug never gets an inside file", () => {
+  const item = buildGelatoOrderItem({
+    itemReferenceId: "line-1",
+    gelatoProductUid: "mug_product_msz_11-oz_mmat_ceramic-white_cl_4-0",
+    artworkUrl: "https://cdn.example.com/a.png",
+    insideUrl: "",
+    printAreaName: "1",
+  });
+
+  assert.deepEqual(item.files, [{ type: "default", url: "https://cdn.example.com/a.png" }]);
+});
