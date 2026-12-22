@@ -81,6 +81,22 @@ test("a name too long for a fit-one-line box shrinks to the box width", () => {
   assert.ok(Math.abs(result.lines[0].x) < 1e-6, "a line that fills the box starts at its left edge");
 });
 
+test("a single word wider than a wrapping box shrinks instead of spilling out", () => {
+  // Fashion Icon for Him wraps its Name box, and a long name is one word.
+  const font = loadPrintFont("PlayfairDisplaySC-Black.ttf");
+  const size = 29 * PT_TO_MM;
+  const result = layoutText(font, "MAXIMILIANA-ROSE", {
+    size,
+    width: 56.57,
+    align: "center",
+    letterSpacing: 0.02,
+    wrap: "words",
+  });
+
+  assert.ok(result.size < size);
+  assert.ok(result.lines.every((line) => line.width <= 56.57 + 1e-6));
+});
+
 test("a short name in a fit-one-line box keeps the design's size", () => {
   const font = loadPrintFont("Anton-Regular.ttf");
   const size = 54.0168 * PT_TO_MM;

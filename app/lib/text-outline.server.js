@@ -23,7 +23,8 @@
  *     spacing between glyphs but not after the last one.
  *
  * "fit-one-line" boxes never wrap; a line wider than the box is drawn smaller
- * until it fits, centred in the box's height.
+ * until it fits, centred in the box's height. In a wrapping box a single word
+ * wider than the box is likewise drawn smaller, rather than spill out of it.
  *
  * All lengths here are in one caller-chosen unit (mm in tests, px in print).
  */
@@ -155,6 +156,17 @@ export function layoutText(font, text, options) {
       offsetY = (boxHeight - texts.length * LINE_STEP_EM * size * lineHeight) / 2;
     }
   } else {
+    // A word cannot wrap; one wider than the box (a long name) would spill
+    // onto the photos, so the text is set smaller until the widest word fits.
+    const widestWord = Math.max(
+      0,
+      ...paragraphs.flatMap((paragraph) =>
+        paragraph.split(" ").map((word) => lineWidth(font, word, size, letterSpacing)),
+      ),
+    );
+
+    if (widestWord > width) size = (size * width) / widestWord;
+
     texts = paragraphs.flatMap((paragraph) =>
       wrapParagraph(font, paragraph, size, width, letterSpacing),
     );
