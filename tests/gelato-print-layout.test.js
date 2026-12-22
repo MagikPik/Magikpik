@@ -117,6 +117,15 @@ test("storefront positions are untouched and the result survives normalisation",
   );
 });
 
+test("Gelato's 270 degree turn becomes -90, not a clamped 180", () => {
+  const media = fixture.media.map((m) => (m.name === "Name" ? { ...m, r: 270 } : m));
+  const { layers } = convertGelatoDesign(media, fixture.layers, { sheetMm: fixture.sheet });
+  const name = byName(layers, "Name");
+
+  assert.equal(name.print.rotation, -90);
+  assert.equal(normalizeLayers([name])[0].print.rotation, -90);
+});
+
 test("a design with a layer it cannot place is reported, not written", () => {
   const extra = [...fixture.layers, { type: "text", name: "Mystery", text: { content: "?" } }];
   const { report } = convertGelatoDesign(fixture.media, extra, { sheetMm: fixture.sheet });

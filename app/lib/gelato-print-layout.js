@@ -39,6 +39,17 @@ export function gelatoFontFile(fontFamily) {
   return hit ? hit[1] : null;
 }
 
+/**
+ * Gelato turns layers by 0-360 degrees; the layer format holds -180..180 and
+ * clamps anything else, which would print a 270 degree turn upside down.
+ */
+function wrapAngle(degrees) {
+  const r = Number(degrees) || 0;
+  const wrapped = ((((r + 180) % 360) + 360) % 360) - 180;
+
+  return wrapped === -180 ? 180 : wrapped;
+}
+
 const squash = (value) => String(value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 
 const isLogo = (name) => /logo|\(fixed\)/i.test(String(name || ""));
@@ -61,7 +72,7 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
     y: (m.y - inset) / box.height,
     width: m.width / box.width,
     height: m.height / box.height,
-    ...(m.r ? { rotation: m.r } : {}),
+    ...(wrapAngle(m.r) ? { rotation: wrapAngle(m.r) } : {}),
   });
 
   const report = {

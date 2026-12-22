@@ -32,7 +32,7 @@ const args = process.argv.slice(2);
 const write = args.includes("--write");
 const envIndex = args.indexOf("--env");
 const envFile = envIndex >= 0 ? args[envIndex + 1] : null;
-const prefixes = args.filter((arg, i) => !arg.startsWith("--") && i !== envIndex + 1);
+const prefixes = args.filter((arg, i) => !arg.startsWith("--") && !(envIndex >= 0 && i === envIndex + 1));
 
 dotenv.config({ path: ".env" });
 if (envFile) dotenv.config({ path: envFile, override: true });
@@ -80,6 +80,9 @@ try {
   for (const prefix of prefixes) {
     const template = exported.templates.find((t) => t.templateId.startsWith(prefix));
     if (!template) throw new Error(`No exported Gelato design for template ${prefix}.`);
+    if (!template.variants?.[0]?.design?.structure) {
+      throw new Error(`The export holds no design for ${template.title || prefix} (${template.error || "no variants"}).`);
+    }
 
     // All colour variants share one layout (checked); the first is the design.
     const page = JSON.parse(template.variants[0].design.structure).spreads[0].pages[0];
