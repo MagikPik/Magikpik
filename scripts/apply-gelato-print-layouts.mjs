@@ -51,6 +51,19 @@ if (prefixes.length === 0) {
   process.exit(1);
 }
 
+/**
+ * Equal, allowing for the last digit Postgres drops when it stores a JSON
+ * number (…3333 back for …33334): far below anything that reaches the print.
+ */
+function sameValue(a, b) {
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) < 1e-9;
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    return [...keys].every((key) => sameValue(a[key], b[key]));
+  }
+  return a === b;
+}
+
 /** A layer without its print placement: what must never change. */
 const storefront = ({ print, ...rest }) => rest;
 
@@ -159,7 +172,7 @@ try {
       const after = await prisma.productMapping.findUnique({ where: { id: plan.row.id } });
       const same =
         after.printFileRequirements === plan.printFileRequirements &&
-        isDeepStrictEqual(normalizeLayers(after.layers), normalizeLayers(layers));
+        sameValue(normalizeLayers(after.layers), normalizeLayers(layers));
 
       if (!same) throw new Error(`${plan.row.id}: re-read does not match what was written.`);
       console.log(`  written and verified: ${plan.template.title} (${plan.row.id})`);
