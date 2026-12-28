@@ -46,6 +46,8 @@
   width: 100%;
 }
 
+.mtcv__image { cursor: zoom-in; }
+
 .mtcv__image[hidden] {
   display: none;
 }
@@ -79,6 +81,98 @@
 .mtcv__placeholder[hidden] {
   display: none;
 }
+
+.mtcv__enlarge {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #d2d2d2;
+  border-radius: 50%;
+  bottom: 12px;
+  color: #101010;
+  cursor: zoom-in;
+  display: flex;
+  height: 44px;
+  justify-content: center;
+  padding: 0;
+  position: absolute;
+  right: 12px;
+  width: 44px;
+  z-index: 7;
+}
+
+.mtcv__enlarge[hidden] { display: none; }
+.mtcv__enlarge:focus-visible { outline: 2px solid var(--mtcv-accent); outline-offset: 2px; }
+
+/* ---------- Enlarged picture ---------- */
+
+.mtcz {
+  background: #fff;
+  inset: 0;
+  position: fixed;
+  z-index: 2147483000;
+}
+
+.mtcz__scroll {
+  display: flex;
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  width: 100%;
+}
+
+/* Auto margins centre it; flex centring would put the left and top edges out
+   of reach once it is larger than the screen. */
+.mtcz__image {
+  display: block;
+  flex: none;
+  height: auto !important;
+  margin: auto;
+  max-height: none !important;
+  max-width: none !important;
+}
+
+.mtcz__close {
+  align-items: center;
+  background: #101010;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  font-size: 28px;
+  height: 48px;
+  justify-content: center;
+  line-height: 1;
+  padding: 0;
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  width: 48px;
+}
+
+.mtcz__close:focus { outline: none; }
+.mtcz__close:focus-visible { outline: 3px solid #f4451d; outline-offset: 2px; }
+
+.mtcz__hint {
+  background: rgba(16, 16, 16, 0.8);
+  border-radius: 999px;
+  bottom: 24px;
+  color: #fff;
+  font-size: 14px;
+  left: 50%;
+  line-height: 1.4;
+  margin: 0;
+  max-width: calc(100% - 32px);
+  padding: 8px 16px;
+  pointer-events: none;
+  position: absolute;
+  text-align: center;
+  transform: translateX(-50%);
+  width: max-content;
+}
+
+.mtcz__hint:empty { display: none; }
 
 /* ---------- Thumbnails ---------- */
 

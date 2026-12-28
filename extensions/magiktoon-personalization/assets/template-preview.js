@@ -61,6 +61,110 @@
     return single ? [single] : [];
   }
 
+  var viewer = null;
+
+  /**
+   * The picture, large, over the whole page.
+   *
+   * On a phone the picture already fills the width, so fitting it to the
+   * screen would barely enlarge it. It opens zoomed in there, to be dragged
+   * about with a finger; a tap on it switches between zoomed and whole.
+   * Closed by the button, by Escape, or by a tap beside the picture.
+   *
+   * The Customize page carries its own copy (customize-page.server.js).
+   */
+  function openViewer(url, alt, opener) {
+    if (!url) return;
+    closeViewer();
+
+    var root = document.createElement("div");
+    root.className = "mtcz";
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-modal", "true");
+    root.setAttribute("aria-label", "Enlarged picture");
+
+    var scroller = document.createElement("div");
+    scroller.className = "mtcz__scroll";
+
+    var picture = document.createElement("img");
+    picture.className = "mtcz__image";
+    picture.alt = alt || "";
+
+    var hint = document.createElement("p");
+    hint.className = "mtcz__hint";
+
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "mtcz__close";
+    close.setAttribute("aria-label", "Close the enlarged picture");
+    close.textContent = "×";
+
+    var zoomed = window.innerWidth < 750;
+
+    function layout() {
+      if (!picture.naturalWidth || !picture.naturalHeight) return;
+
+      var ratio = picture.naturalWidth / picture.naturalHeight;
+      var fit = Math.min(scroller.clientWidth, scroller.clientHeight * ratio);
+
+      picture.style.width = Math.round(fit * (zoomed ? 1.8 : 1)) + "px";
+      picture.style.cursor = zoomed ? "zoom-out" : "zoom-in";
+      hint.textContent = zoomed
+        ? "Drag to look around. Tap to zoom out."
+        : "Tap to zoom in.";
+
+      scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) / 2;
+      scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
+    }
+
+    function onKey(event) {
+      if (event.key === "Escape") closeViewer();
+      // The close button is the only control, so focus stays on it.
+      if (event.key === "Tab") { event.preventDefault(); close.focus(); }
+    }
+
+    picture.addEventListener("load", layout);
+    picture.addEventListener("click", function () { zoomed = !zoomed; layout(); });
+    scroller.addEventListener("click", function (event) {
+      if (event.target === scroller) closeViewer();
+    });
+    close.addEventListener("click", closeViewer);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", layout);
+
+    scroller.appendChild(picture);
+    root.appendChild(scroller);
+    root.appendChild(hint);
+    root.appendChild(close);
+
+    viewer = {
+      root: root,
+      opener: opener,
+      onKey: onKey,
+      layout: layout,
+      overflow: document.documentElement.style.overflow
+    };
+
+    document.documentElement.style.overflow = "hidden";
+    document.body.appendChild(root);
+    picture.src = url;
+    close.focus();
+  }
+
+  function closeViewer() {
+    if (!viewer) return;
+
+    var old = viewer;
+    viewer = null;
+
+    document.removeEventListener("keydown", old.onKey);
+    window.removeEventListener("resize", old.layout);
+    document.documentElement.style.overflow = old.overflow;
+    old.root.remove();
+
+    if (old.opener && document.contains(old.opener)) old.opener.focus({ preventScroll: true });
+  }
+
   function Preview(root) {
     this.root = root;
     this.productId = root.dataset.productId || "";
@@ -74,6 +178,7 @@
 
     this.image = root.querySelector("[data-mtcv-image]");
     this.placeholder = root.querySelector("[data-mtcv-placeholder]");
+    this.enlarge = root.querySelector("[data-mtcv-enlarge]");
     this.thumbs = root.querySelector("[data-mtcv-thumbs]");
     this.notice = root.querySelector("[data-mtcv-notice]");
 
@@ -90,11 +195,13 @@
 
     this.image.onload = function () {
       show(self.image);
+      show(self.enlarge);
       hide(self.placeholder);
     };
 
     this.image.onerror = function () {
       hide(self.image);
+      hide(self.enlarge);
       show(self.placeholder);
     };
 
@@ -371,10 +478,27 @@
     show(this.root);
   };
 
+  /** A tap on the picture, or its magnifier, opens it large. */
+  Preview.prototype.bindEnlarge = function bindEnlarge() {
+    var self = this;
+
+    function open() {
+      if (!self.image.src || self.image.hidden) return;
+      openViewer(self.image.src, self.image.alt, self.enlarge);
+    }
+
+    if (!this.image) return;
+
+    this.image.addEventListener("click", open);
+    if (this.enlarge) this.enlarge.addEventListener("click", open);
+  };
+
   Preview.prototype.start = function start() {
     var self = this;
 
     if (!this.productId) return;
+
+    this.bindEnlarge();
 
     fetch(
       this.proxyBase + "/mapping?product_id=" + encodeURIComponent(this.productId),

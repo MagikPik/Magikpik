@@ -68,6 +68,17 @@ test("style and script blocks are protected from the theme's Liquid engine", () 
   assert.ok(rawIndex < styleIndex, "the style block opens inside a raw block");
 });
 
+test("the product picture can be enlarged", () => {
+  const html = render();
+  const stage = html.indexOf('id="mtcp-stage"');
+  const button = html.indexOf('id="mtcp-enlarge"');
+
+  assert.ok(button > stage && button < html.indexOf('id="mtcp-thumbs"'));
+  assert.match(html, /function openViewer\(/);
+  // A finger that lands on the picture has to be able to scroll past it.
+  assert.doesNotMatch(html, /touch-action: none/);
+});
+
 test("the back link returns to the product page", () => {
   const html = render();
 
