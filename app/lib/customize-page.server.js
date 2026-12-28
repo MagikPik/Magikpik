@@ -1135,6 +1135,12 @@ const SCRIPT = `
 
   var MAX_BYTES = DATA.maxBytes || 31457280;
   var ALLOWED = ["image/png", "image/jpeg", "image/jpg"];
+  // Longest side of the photo that is sent, and the size below which a JPEG or
+  // PNG is sent untouched.
+  var MAX_PHOTO_EDGE = 3000;
+  var SEND_AS_IS_BYTES = 2 * 1024 * 1024;
+  var PHOTO_TIMEOUT_MS = 30000;
+  var photoToken = 0;
   var STORAGE_KEY = "mtc:design:" + DATA.productId;
 
   function el(id) { return document.getElementById(id); }
@@ -1156,6 +1162,7 @@ const SCRIPT = `
     file: el("mtcp-file"),
     dropTitle: el("mtcp-drop-title"),
     fileRow: el("mtcp-file-row"),
+    uploadError: el("mtcp-upload-error"),
     fileThumb: el("mtcp-file-thumb"),
     fileName: el("mtcp-file-name"),
     fileState: el("mtcp-file-state"),
@@ -1841,77 +1848,178 @@ const SCRIPT = `
     });
   }
 
-  function readFile(file) {
-    setError("");
-    setSuccess("");
+  /** Upload problems are shown beside the upload box, where the customer is looking. */
+  function setUploadError(message) {
+    if (!ui.uploadError) { setError(message); return; }
+    ui.uploadError.textContent = message || "";
+    ui.uploadError.hidden = !message;
+    if (message) ui.uploadError.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
 
+  /**
+   * The photo as a data URL, no larger than it needs to be.
+   *
+   * A phone photo is 5 to 15MB, and base64 adds a third. Sent as it is, that is
+   * a long silent wait on mobile data. 3000px is still more than the 2400px
+   * print file drawn from it. Redrawing also turns anything the phone can open
+   * (HEIC on an iPhone) into a JPEG the server accepts.
+   *
+   * Resolves to "" when a small JPEG or PNG can be sent untouched.
+   */
+  function shrinkPhoto(image, file) {
+    var width = image.naturalWidth;
+    var height = image.naturalHeight;
+    var scale = Math.min(1, MAX_PHOTO_EDGE / Math.max(width, height));
+
+    if (scale === 1 && file.size <= SEND_AS_IS_BYTES && ALLOWED.indexOf(file.type) !== -1) {
+      return "";
+    }
+
+    var canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+
+    var context = canvas.getContext("2d");
+    if (!context) throw new Error("no canvas");
+
+    // JPEG has no transparency; without this a clear background turns black.
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+    var dataUrl = canvas.toDataURL("image/jpeg", 0.92);
+    if (dataUrl.indexOf("data:image/jpeg") !== 0) throw new Error("no jpeg");
+    return dataUrl;
+  }
+
+  function readFile(file) {
     if (!file) return;
 
-    if (ALLOWED.indexOf(file.type) === -1) {
-      setError("Please choose a JPEG or PNG image.");
+    setError("");
+    setSuccess("");
+    setUploadError("");
+
+    // Cleared so that choosing the same photo again still counts as a change.
+    if (ui.file) ui.file.value = "";
+
+    // Some Android pickers give no useful type, so only a type that is
+    // definitely not a picture is refused here. Decoding it is the real test.
+    if (file.type && file.type !== "application/octet-stream" && file.type.indexOf("image/") !== 0) {
+      setUploadError("Please choose a JPEG or PNG image.");
       return;
     }
 
     if (file.size > MAX_BYTES) {
-      setError("That image is larger than " + Math.round(MAX_BYTES / 1048576) + "MB.");
+      setUploadError("That image is larger than " + Math.round(MAX_BYTES / 1048576) + "MB.");
       return;
     }
 
-    // Shown straight away so the customer sees their file accepted, then
-    // driven by the reader's real progress.
-    showFileRow(file.name, 0, false);
+    // A newer choice, or removing the photo, makes this one irrelevant.
+    var token = (photoToken += 1);
+    var name = file.name || "Your photo";
+    var objectUrl = "";
+    var timer = null;
 
-    var reader = new FileReader();
+    // The row describes one photo, so the previous one goes before this starts.
+    if (state.uploadDataUrl) {
+      removePhoto();
+      token = photoToken;
+    }
 
-    reader.onprogress = function (event) {
-      if (event.lengthComputable) {
-        showFileRow(file.name, (event.loaded / event.total) * 100, false);
-      }
-    };
+    showFileRow(name, 20, false);
 
-    reader.onload = function () {
-      var image = new Image();
+    function release() {
+      window.clearTimeout(timer);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      objectUrl = "";
+    }
 
-      image.onload = function () {
-        state.image = image;
-        // Pending: confirmed in the file row, absent from the product.
-        state.onProduct = false;
-        state.fileName = file.name;
-        state.uploadDataUrl = reader.result;
-        state.placement = { x: 0.5, y: 0.5, zoom: 1 };
-        // A fresh upload invalidates any design saved earlier, and any artwork
-        // generated from the previous photo.
-        state.saved = null;
-        state.generated = false;
-        state.generations = 0;
-        state.generationId = "";
-        clearMockup();
-        hide(ui.savedBox);
-
-        if (ui.fileThumb) ui.fileThumb.src = reader.result;
-        showFileRow(file.name, 100, true);
-
-        stopRotating();
-        showView(0);
-
-        // Nothing to drag or zoom until the artwork is actually on the mug.
-        enableControls(false);
-        setZoom(1);
-        renderArtwork();
-        updateGenerateButton();
-        updatePreviewButton();
-        updateCartButton();
-      };
-
-      image.onerror = function () { setError("That image could not be opened."); };
-      image.src = reader.result;
-    };
-
-    reader.onerror = function () {
+    function fail(message) {
+      release();
+      if (token !== photoToken) return;
+      photoToken += 1;
       clearFileRow();
-      setError("That file could not be read.");
-    };
-    reader.readAsDataURL(file);
+      setUploadError(message);
+    }
+
+    // A photo still in iCloud or Google Photos may never arrive, and the
+    // browser reports nothing when that happens.
+    timer = window.setTimeout(function () {
+      fail("Your photo is taking too long to open. If it is stored online, save it to your phone first, then try again.");
+    }, PHOTO_TIMEOUT_MS);
+
+    function accept(image, dataUrl) {
+      release();
+      if (token !== photoToken) return;
+
+      state.image = image;
+      // Pending: confirmed in the file row, absent from the product.
+      state.onProduct = false;
+      state.fileName = name;
+      state.uploadDataUrl = dataUrl;
+      state.placement = { x: 0.5, y: 0.5, zoom: 1 };
+      // A fresh upload invalidates any design saved earlier, and any artwork
+      // generated from the previous photo.
+      state.saved = null;
+      state.generated = false;
+      state.generations = 0;
+      state.generationId = "";
+      clearMockup();
+      hide(ui.savedBox);
+
+      if (ui.fileThumb) ui.fileThumb.src = dataUrl;
+      showFileRow(name, 100, true);
+
+      stopRotating();
+      showView(0);
+
+      // Nothing to drag or zoom until the artwork is actually on the mug.
+      enableControls(false);
+      setZoom(1);
+      renderArtwork();
+      updateGenerateButton();
+      updatePreviewButton();
+      updateCartButton();
+    }
+
+    function load(source, done) {
+      var image = new Image();
+      image.onload = function () { if (token === photoToken) done(image); else release(); };
+      image.onerror = function () {
+        fail("That photo could not be opened. Please choose a JPEG or PNG image.");
+      };
+      image.src = source;
+    }
+
+    // An object URL rather than a data URL: the phone never has to hold the
+    // full-size photo as text as well as a picture.
+    objectUrl = URL.createObjectURL(file);
+
+    load(objectUrl, function (original) {
+      var dataUrl;
+
+      showFileRow(name, 60, false);
+
+      try {
+        dataUrl = shrinkPhoto(original, file);
+      } catch (error) {
+        console.warn("[magiktoon] photo could not be prepared", error);
+        fail("That photo could not be prepared. Please try a smaller one.");
+        return;
+      }
+
+      if (dataUrl) {
+        load(dataUrl, function (image) { accept(image, dataUrl); });
+        return;
+      }
+
+      var reader = new FileReader();
+      reader.onload = function () {
+        load(reader.result, function (image) { accept(image, reader.result); });
+      };
+      reader.onerror = function () { fail("That file could not be read."); };
+      reader.readAsDataURL(file);
+    });
   }
 
   /** Render the print file at the placeholder's own shape, never a fixed square. */
@@ -2264,8 +2372,7 @@ const SCRIPT = `
   /**
    * Show the chosen photo while it is being read, then as complete.
    *
-   * The read is genuinely asynchronous for a 30MB photo, so the progress here
-   * is the FileReader's own — not a decorative animation.
+   * Each step of the bar is a real one: chosen, opened, ready to send.
    */
   function showFileRow(name, progress, done) {
     if (!ui.fileRow) return;
@@ -2291,6 +2398,10 @@ const SCRIPT = `
 
   /** Discard the photo and everything derived from it. */
   function removePhoto() {
+    // Abandons a photo that is still opening.
+    photoToken += 1;
+    setUploadError("");
+
     state.image = null;
     state.onProduct = false;
 
@@ -3476,6 +3587,8 @@ export function renderCustomizePage({
           <button type="button" class="mtcp__file-remove" id="mtcp-file-remove"
                   aria-label="Remove this photo">&times;</button>
         </div>
+
+        <p class="mtcp__note mtcp__note--error" id="mtcp-upload-error" role="alert" hidden></p>
       </section>
 
       ${
