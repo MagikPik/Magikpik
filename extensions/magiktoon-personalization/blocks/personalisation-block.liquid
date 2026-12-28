@@ -21,6 +21,17 @@
 {%- endcomment -%}
 {%- assign mtc_variant = product.selected_or_first_available_variant -%}
 {%- assign mtc_image = mtc_variant.featured_image | default: product.featured_image -%}
+{%- comment -%} Which option is the colour, whichever way the shop spells it. {%- endcomment -%}
+{%- assign mtc_colour = '' -%}
+{%- assign mtc_colour_index = '' -%}
+{%- for option in product.options_with_values -%}
+  {%- assign mtc_option_name = option.name | downcase -%}
+  {%- if mtc_option_name contains 'color' or mtc_option_name contains 'colour' -%}
+    {%- assign mtc_colour = mtc_variant.options[forloop.index0] -%}
+    {%- assign mtc_colour_index = forloop.index0 -%}
+    {%- break -%}
+  {%- endif -%}
+{%- endfor -%}
 
 <div
   class="mtc"
@@ -31,6 +42,8 @@
   data-product-type="{{ product.type | escape }}"
   data-variant-id="{{ product.selected_or_first_available_variant.id }}"
   data-variant-title="{{ product.selected_or_first_available_variant.title | escape }}"
+  data-colour="{{ mtc_colour | escape }}"
+  data-colour-index="{{ mtc_colour_index }}"
   data-product-image="{{ mtc_image | image_url: width: 1200 }}"
   data-price="{{ product.selected_or_first_available_variant.price | money }}"
   data-proxy-base="{{ block.settings.proxy_base | default: '/apps/magiktoon' }}"

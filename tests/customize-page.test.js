@@ -86,6 +86,19 @@ test("the back link returns to the product page", () => {
   assert.ok(html.includes("Back to Classic Mug"));
 });
 
+test("the chosen colour is named under the picture", () => {
+  const html = render({ product: { title: "Classic Mug", colour: "Ceramic Pink" } });
+
+  assert.match(html, /Colour chosen: <strong>Pink<\/strong>/);
+  assert.ok(html.indexOf('id="mtcp-colour"') > html.indexOf('id="mtcp-stage"'));
+
+  // A card is not sold by colour, so nothing is claimed about one.
+  assert.equal(render().includes('id="mtcp-colour"'), false);
+
+  const hostile = render({ product: { title: "Mug", colour: "<img src=x>" } });
+  assert.equal(hostile.includes("<strong><img"), false);
+});
+
 test("markup is escaped so a product title cannot inject HTML", () => {
   const html = render({
     mapping: {
