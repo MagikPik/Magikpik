@@ -947,6 +947,8 @@ export async function storefrontCustomizePageLoader({ request }) {
           toTrimmedString(url.searchParams.get("product_image")) ||
           storefrontMapping.productImageUrl,
         variantTitle: toTrimmedString(url.searchParams.get("variant_title")),
+        // The colour option's value alone; absent for a product with no colours.
+        colour: toTrimmedString(url.searchParams.get("colour")).slice(0, 60),
         price: toTrimmedString(url.searchParams.get("price")),
         // Shopify's product type, so the heading reads "Customize Your Mug".
         type: toTrimmedString(url.searchParams.get("product_type")),

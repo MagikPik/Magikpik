@@ -68,11 +68,39 @@ test("style and script blocks are protected from the theme's Liquid engine", () 
   assert.ok(rawIndex < styleIndex, "the style block opens inside a raw block");
 });
 
+test("the product picture can be enlarged", () => {
+  const html = render();
+  const stage = html.indexOf('id="mtcp-stage"');
+  const button = html.indexOf('id="mtcp-enlarge"');
+
+  assert.ok(button > stage && button < html.indexOf('id="mtcp-thumbs"'));
+  assert.match(html, /function openViewer\(/);
+  // A finger that lands on the picture has to be able to scroll past it.
+  assert.doesNotMatch(html, /touch-action: none/);
+});
+
+test("there are no zoom or drag controls, nor instructions for them", () => {
+  assert.doesNotMatch(render(), /mtcp-zoom|mtcp__zoom|drag to move|setZoom|bindDragging|enableControls/);
+});
+
 test("the back link returns to the product page", () => {
   const html = render();
 
   assert.ok(html.includes('href="/products/classic-mug"'));
   assert.ok(html.includes("Back to Classic Mug"));
+});
+
+test("the chosen colour is named under the picture", () => {
+  const html = render({ product: { title: "Classic Mug", colour: "Ceramic Pink" } });
+
+  assert.match(html, /Colour chosen: <strong>Pink<\/strong>/);
+  assert.ok(html.indexOf('id="mtcp-colour"') > html.indexOf('id="mtcp-stage"'));
+
+  // A card is not sold by colour, so nothing is claimed about one.
+  assert.equal(render().includes('id="mtcp-colour"'), false);
+
+  const hostile = render({ product: { title: "Mug", colour: "<img src=x>" } });
+  assert.equal(hostile.includes("<strong><img"), false);
 });
 
 test("markup is escaped so a product title cannot inject HTML", () => {
@@ -124,9 +152,9 @@ test("the mockups get a thumbnail row under the main image, hidden until there a
   const html = render();
 
   assert.ok(html.includes('<div class="mtcp__thumbs" id="mtcp-thumbs" hidden></div>'));
-  // Under the stage, above the zoom controls.
+  // Under the stage, above the steps.
   assert.ok(html.indexOf('id="mtcp-thumbs"') > html.indexOf('id="mtcp-stage"'));
-  assert.ok(html.indexOf('id="mtcp-thumbs"') < html.indexOf('id="mtcp-zoom-out"'));
+  assert.ok(html.indexOf('id="mtcp-thumbs"') < html.indexOf('class="mtcp__panel"'));
 });
 
 test("Gelato's mockups replace the quick stand-ins instead of being added to them", () => {

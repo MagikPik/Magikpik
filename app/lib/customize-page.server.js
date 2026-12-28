@@ -237,16 +237,12 @@ const STYLES = `
 }
 
 
-/*
- * The whole stage is the drag surface, not just the guide: a mug's print area
- * is a narrow band, and grabbing a few millimetres of it is not usable.
- */
 .mtcp__stage {
-  cursor: grab;
-  touch-action: none;
+  cursor: zoom-in;
+  /* A finger on the picture must still scroll the page. */
+  touch-action: pan-y;
 }
 
-.mtcp__stage.is-dragging { cursor: grabbing; }
 .mtcp__stage:focus-visible { outline: 2px solid var(--mtc-accent); outline-offset: 3px; }
 
 .mtcp__area {
@@ -316,40 +312,6 @@ const STYLES = `
   justify-items: center;
   padding: 8px;
   position: absolute;
-  text-align: center;
-}
-
-.mtcp__zoom {
-  align-items: center;
-  display: flex;
-  gap: 12px;
-  justify-content: center;
-  margin-top: 16px;
-}
-
-.mtcp__zoom-btn {
-  background: var(--mtc-surface);
-  border: 1.5px solid var(--mtc-border-strong);
-  border-radius: 50%;
-  cursor: pointer;
-  font-size: 20px;
-  height: 40px;
-  line-height: 1;
-  width: 40px;
-}
-
-.mtcp__zoom-btn:hover:not(:disabled) {
-  border-color: var(--mtc-accent);
-  color: var(--mtc-accent);
-}
-
-.mtcp__zoom-btn:disabled { cursor: not-allowed; opacity: 0.45; }
-
-.mtcp__zoom-val {
-  color: var(--mtc-body);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-  min-width: 56px;
   text-align: center;
 }
 
@@ -939,6 +901,15 @@ const STYLES = `
 
 .mtcp__thumbs[hidden] { display: none; }
 
+.mtcp__colour {
+  color: var(--mtc-body);
+  font-size: 16px;
+  margin: 12px 0 0;
+  text-align: center;
+}
+
+.mtcp__colour strong { color: var(--mtc-ink); }
+
 .mtcp__thumb {
   background: var(--mtc-stage);
   border: 2px solid transparent;
@@ -982,7 +953,102 @@ const STYLES = `
   .mtcp__card { padding: 20px 16px; }
   .mtcp__drop { flex-direction: column; text-align: center; }
   .mtcp__drop-copy { justify-items: center; }
+  /* The product photos are square. In a 16:9 strip on a phone they came out
+     barely half the width of the screen. */
+  .mtcp__stage { aspect-ratio: 1 / 1; }
 }
+
+.mtcp__enlarge {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #d2d2d2;
+  border-radius: 50%;
+  bottom: 12px;
+  color: #101010;
+  cursor: zoom-in;
+  display: flex;
+  height: 44px;
+  justify-content: center;
+  padding: 0;
+  position: absolute;
+  right: 12px;
+  width: 44px;
+  z-index: 7;
+}
+
+.mtcp__enlarge[hidden] { display: none; }
+.mtcp__enlarge:focus-visible { outline: 2px solid var(--mtc-accent); outline-offset: 2px; }
+
+/* ---------- Enlarged picture ---------- */
+
+.mtcz {
+  background: #fff;
+  inset: 0;
+  position: fixed;
+  z-index: 2147483000;
+}
+
+.mtcz__scroll {
+  display: flex;
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  width: 100%;
+}
+
+/* Auto margins centre it; flex centring would put the left and top edges out
+   of reach once it is larger than the screen. */
+.mtcz__image {
+  display: block;
+  flex: none;
+  height: auto !important;
+  margin: auto;
+  max-height: none !important;
+  max-width: none !important;
+}
+
+.mtcz__close {
+  align-items: center;
+  background: #101010;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  cursor: pointer;
+  display: flex;
+  font-size: 28px;
+  height: 48px;
+  justify-content: center;
+  line-height: 1;
+  padding: 0;
+  position: absolute;
+  right: 16px;
+  top: 16px;
+  width: 48px;
+}
+
+.mtcz__close:focus { outline: none; }
+.mtcz__close:focus-visible { outline: 3px solid #f4451d; outline-offset: 2px; }
+
+.mtcz__hint {
+  background: rgba(16, 16, 16, 0.8);
+  border-radius: 999px;
+  bottom: 24px;
+  color: #fff;
+  font-size: 14px;
+  left: 50%;
+  line-height: 1.4;
+  margin: 0;
+  max-width: calc(100% - 32px);
+  padding: 8px 16px;
+  pointer-events: none;
+  position: absolute;
+  text-align: center;
+  transform: translateX(-50%);
+  width: max-content;
+}
+
+.mtcz__hint:empty { display: none; }
 
 /* ---- flat template preview modal ---- */
 
@@ -1149,15 +1215,12 @@ const SCRIPT = `
 
   var ui = {
     stage: el("mtcp-stage"),
+    enlarge: el("mtcp-enlarge"),
     layout: el("mtcp-layout"),
     productImg: el("mtcp-product-img"),
     area: el("mtcp-area"),
     art: el("mtcp-art"),
     areaEmpty: el("mtcp-area-empty"),
-    zoomOut: el("mtcp-zoom-out"),
-    zoomIn: el("mtcp-zoom-in"),
-    zoomReset: el("mtcp-zoom-reset"),
-    zoomValue: el("mtcp-zoom-value"),
     drop: el("mtcp-drop"),
     file: el("mtcp-file"),
     dropTitle: el("mtcp-drop-title"),
@@ -1237,15 +1300,10 @@ const SCRIPT = `
     placement: { x: 0.5, y: 0.5, zoom: 1 },
     saved: null,
     busy: false,
-    drag: null,
     // The chosen DESIGN. The product and variant being purchased never change
     // with it — only the artwork template applied to that same product does.
     mapping: DATA.mapping
   };
-
-  function clamp(value, min, max) {
-    return Math.min(Math.max(value, min), max);
-  }
 
   function aspect() {
     var ratio = state.mapping && state.mapping.placeholderAspectRatio;
@@ -1318,6 +1376,119 @@ const SCRIPT = `
 
     layoutArea();
     renderArtwork();
+  }
+
+  var viewer = null;
+
+  /**
+   * The picture, large, over the whole page.
+   *
+   * On a phone the picture already fills the width, so fitting it to the
+   * screen would barely enlarge it. It opens zoomed in there, to be dragged
+   * about with a finger; a tap on it switches between zoomed and whole.
+   * Closed by the button, by Escape, or by a tap beside the picture.
+   *
+   * The product page carries its own copy (template-preview.js).
+   */
+  function openViewer(url, alt, opener) {
+    if (!url) return;
+    closeViewer();
+
+    var root = document.createElement("div");
+    root.className = "mtcz";
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-modal", "true");
+    root.setAttribute("aria-label", "Enlarged picture");
+
+    var scroller = document.createElement("div");
+    scroller.className = "mtcz__scroll";
+
+    var picture = document.createElement("img");
+    picture.className = "mtcz__image";
+    picture.alt = alt || "";
+
+    var hint = document.createElement("p");
+    hint.className = "mtcz__hint";
+
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "mtcz__close";
+    close.setAttribute("aria-label", "Close the enlarged picture");
+    close.textContent = "×";
+
+    var zoomed = window.innerWidth < 750;
+
+    function layout() {
+      if (!picture.naturalWidth || !picture.naturalHeight) return;
+
+      var ratio = picture.naturalWidth / picture.naturalHeight;
+      var fit = Math.min(scroller.clientWidth, scroller.clientHeight * ratio);
+
+      picture.style.width = Math.round(fit * (zoomed ? 1.8 : 1)) + "px";
+      picture.style.cursor = zoomed ? "zoom-out" : "zoom-in";
+      hint.textContent = zoomed
+        ? "Drag to look around. Tap to zoom out."
+        : "Tap to zoom in.";
+
+      scroller.scrollLeft = (scroller.scrollWidth - scroller.clientWidth) / 2;
+      scroller.scrollTop = (scroller.scrollHeight - scroller.clientHeight) / 2;
+    }
+
+    function onKey(event) {
+      if (event.key === "Escape") closeViewer();
+      // The close button is the only control, so focus stays on it.
+      if (event.key === "Tab") { event.preventDefault(); close.focus(); }
+    }
+
+    picture.addEventListener("load", layout);
+    picture.addEventListener("click", function () { zoomed = !zoomed; layout(); });
+    scroller.addEventListener("click", function (event) {
+      if (event.target === scroller) closeViewer();
+    });
+    close.addEventListener("click", closeViewer);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", layout);
+
+    scroller.appendChild(picture);
+    root.appendChild(scroller);
+    root.appendChild(hint);
+    root.appendChild(close);
+
+    viewer = {
+      root: root,
+      opener: opener,
+      onKey: onKey,
+      layout: layout,
+      overflow: document.documentElement.style.overflow
+    };
+
+    document.documentElement.style.overflow = "hidden";
+    document.body.appendChild(root);
+    picture.src = url;
+    close.focus();
+  }
+
+  function closeViewer() {
+    if (!viewer) return;
+
+    var old = viewer;
+    viewer = null;
+
+    document.removeEventListener("keydown", old.onKey);
+    window.removeEventListener("resize", old.layout);
+    document.documentElement.style.overflow = old.overflow;
+    old.root.remove();
+
+    if (old.opener && document.contains(old.opener)) old.opener.focus({ preventScroll: true });
+  }
+
+  /** Enlarge whichever picture is on the stage. */
+  function enlargeStage() {
+    var picture = [ui.mockupImg, ui.viewImg, ui.productImg].filter(function (image) {
+      return image && !image.hidden && image.getAttribute("src");
+    })[0];
+
+    if (picture) openViewer(picture.src, picture.alt, ui.enlarge);
   }
 
   function setError(message) {
@@ -1686,168 +1857,6 @@ const SCRIPT = `
     show(ui.art);
   }
 
-  function setZoom(value) {
-    state.placement.zoom = clamp(value, 0.2, 5);
-    if (ui.zoomValue) {
-      ui.zoomValue.textContent = Math.round(state.placement.zoom * 100) + "%";
-    }
-    renderArtwork();
-  }
-
-  function enableControls(enabled) {
-    [ui.zoomIn, ui.zoomOut, ui.zoomReset].forEach(function (button) {
-      if (button) button.disabled = !enabled;
-    });
-
-    // With no separate Save button, Add to Cart is what a photo unlocks.
-    updateCartButton();
-  }
-
-  /**
-   * Drag to reposition, wheel or pinch to zoom, arrow keys to nudge.
-   *
-   * Events are bound to the whole stage rather than the print guide: the guide
-   * can be a narrow band — a mug's is 200 x 96 — and asking someone to grab a
-   * few millimetres of it is not a usable editor. Movement is still measured
-   * against the guide, so a drag means the same thing wherever it starts.
-   */
-  function bindDragging() {
-    var surface = ui.stage;
-
-    if (!surface) return;
-
-    var pointers = {};
-    var pinch = null;
-
-    function areaSize() {
-      var rect = ui.area.getBoundingClientRect();
-
-      return {
-        width: rect.width || 1,
-        height: rect.height || 1
-      };
-    }
-
-    surface.addEventListener("pointerdown", function (event) {
-      if (!state.image) return;
-
-      pointers[event.pointerId] = { x: event.clientX, y: event.clientY };
-
-      var ids = Object.keys(pointers);
-
-      if (ids.length === 2) {
-        // Two fingers: pinch to zoom instead of dragging.
-        var a = pointers[ids[0]];
-        var b = pointers[ids[1]];
-
-        pinch = {
-          distance: Math.hypot(a.x - b.x, a.y - b.y) || 1,
-          zoom: state.placement.zoom
-        };
-
-        state.drag = null;
-      } else {
-        var size = areaSize();
-
-        state.drag = {
-          pointerId: event.pointerId,
-          startX: event.clientX,
-          startY: event.clientY,
-          originX: state.placement.x,
-          originY: state.placement.y,
-          width: size.width,
-          height: size.height
-        };
-      }
-
-      surface.setPointerCapture(event.pointerId);
-      surface.classList.add("is-dragging");
-      event.preventDefault();
-    });
-
-    surface.addEventListener("pointermove", function (event) {
-      if (!pointers[event.pointerId]) return;
-
-      pointers[event.pointerId] = { x: event.clientX, y: event.clientY };
-
-      var ids = Object.keys(pointers);
-
-      if (pinch && ids.length === 2) {
-        var a = pointers[ids[0]];
-        var b = pointers[ids[1]];
-        var distance = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-
-        setZoom(pinch.zoom * (distance / pinch.distance));
-        return;
-      }
-
-      if (!state.drag || state.drag.pointerId !== event.pointerId) return;
-
-      state.placement.x = clamp(
-        state.drag.originX + (event.clientX - state.drag.startX) / state.drag.width,
-        -0.5,
-        1.5
-      );
-
-      state.placement.y = clamp(
-        state.drag.originY + (event.clientY - state.drag.startY) / state.drag.height,
-        -0.5,
-        1.5
-      );
-
-      renderArtwork();
-    });
-
-    function endDrag(event) {
-      delete pointers[event.pointerId];
-
-      if (Object.keys(pointers).length < 2) pinch = null;
-
-      if (state.drag && state.drag.pointerId === event.pointerId) {
-        state.drag = null;
-      }
-
-      if (Object.keys(pointers).length === 0) {
-        surface.classList.remove("is-dragging");
-      }
-    }
-
-    surface.addEventListener("pointerup", endDrag);
-    surface.addEventListener("pointercancel", endDrag);
-    surface.addEventListener("pointerleave", endDrag);
-
-    surface.addEventListener("wheel", function (event) {
-      if (!state.image) return;
-      event.preventDefault();
-      setZoom(state.placement.zoom * (event.deltaY < 0 ? 1.08 : 0.92));
-    }, { passive: false });
-
-    // Keyboard nudging, so placement does not require a mouse.
-    surface.setAttribute("tabindex", "0");
-
-    surface.addEventListener("keydown", function (event) {
-      if (!state.image) return;
-
-      var step = event.shiftKey ? 0.05 : 0.01;
-      var moved = true;
-
-      if (event.key === "ArrowLeft") state.placement.x -= step;
-      else if (event.key === "ArrowRight") state.placement.x += step;
-      else if (event.key === "ArrowUp") state.placement.y -= step;
-      else if (event.key === "ArrowDown") state.placement.y += step;
-      else if (event.key === "+" || event.key === "=") setZoom(state.placement.zoom * 1.1);
-      else if (event.key === "-") setZoom(state.placement.zoom / 1.1);
-      else moved = false;
-
-      if (!moved) return;
-
-      event.preventDefault();
-      state.placement.x = clamp(state.placement.x, -0.5, 1.5);
-      state.placement.y = clamp(state.placement.y, -0.5, 1.5);
-      renderArtwork();
-    });
-  }
-
   /** Upload problems are shown beside the upload box, where the customer is looking. */
   function setUploadError(message) {
     if (!ui.uploadError) { setError(message); return; }
@@ -1973,9 +1982,6 @@ const SCRIPT = `
       stopRotating();
       showView(0);
 
-      // Nothing to drag or zoom until the artwork is actually on the mug.
-      enableControls(false);
-      setZoom(1);
       renderArtwork();
       updateGenerateButton();
       updatePreviewButton();
@@ -2340,8 +2346,6 @@ const SCRIPT = `
           state.saved = null;
           hide(ui.savedBox);
 
-          enableControls(true);
-          setZoom(1);
           renderArtwork();
           updateGenerateButton();
           updatePreviewButton();
@@ -2426,7 +2430,6 @@ const SCRIPT = `
     setError("");
     setSuccess("");
 
-    enableControls(false);
     renderArtwork();
     updateGenerateButton();
     updatePreviewButton();
@@ -2441,6 +2444,12 @@ const SCRIPT = `
         return { index: index, url: url, mockup: true };
       });
     }
+
+    // The design's gallery holds every colour, and nothing in it says which
+    // picture is which. Cycling through it showed a customer who had picked
+    // pink a black mug, then a white one. The photo already on the stage is
+    // the chosen colour's own, so it stays.
+    if (DATA.product && DATA.product.colour) return [];
 
     var mapping = state.mapping;
     var paths = (mapping && mapping.imagePaths) || [];
@@ -2495,9 +2504,6 @@ const SCRIPT = `
     }
 
     if (ui.stage) ui.stage.classList.toggle("is-viewing", isReference);
-
-    // Only the editable view can be adjusted.
-    enableControls(!isReference && Boolean(state.image));
 
     if (ui.viewCount) {
       ui.viewCount.textContent = state.viewIndex + 1 + " / " + views.length;
@@ -2657,8 +2663,7 @@ const SCRIPT = `
     // Back to the product's own shape now the mockup is gone.
     setStageRatio(ui.productImg);
 
-    // The built preview is adjustable again once the mockup is gone.
-    enableControls(Boolean(state.image));
+    updateCartButton();
     updatePreviewButton();
   }
 
@@ -2783,9 +2788,6 @@ const SCRIPT = `
           showView(0);
 
           if (ui.stage) ui.stage.classList.add("is-mockup");
-
-          // Nothing to drag or zoom on a finished mockup.
-          enableControls(false);
 
           if (ui.mockupNote) {
             ui.mockupNote.textContent =
@@ -3132,13 +3134,6 @@ const SCRIPT = `
     ui.file.addEventListener("change", function () { readFile(ui.file.files[0]); });
   }
 
-  if (ui.zoomIn) ui.zoomIn.addEventListener("click", function () { setZoom(state.placement.zoom * 1.15); });
-  if (ui.zoomOut) ui.zoomOut.addEventListener("click", function () { setZoom(state.placement.zoom / 1.15); });
-  if (ui.zoomReset) ui.zoomReset.addEventListener("click", function () {
-    state.placement = { x: 0.5, y: 0.5, zoom: 1 };
-    setZoom(1);
-  });
-
   if (ui.fileRemove) ui.fileRemove.addEventListener("click", removePhoto);
 
   if (ui.generate) ui.generate.addEventListener("click", generate);
@@ -3190,11 +3185,6 @@ const SCRIPT = `
   ].forEach(function (pair) {
     if (!pair[0]) return;
 
-    // The whole stage is a drag surface, so these must not start a drag.
-    pair[0].addEventListener("pointerdown", function (event) {
-      event.stopPropagation();
-    });
-
     pair[0].addEventListener("click", function (event) {
       event.preventDefault();
       event.stopPropagation();
@@ -3217,10 +3207,15 @@ const SCRIPT = `
 
   window.addEventListener("resize", renderArtwork);
 
-  bindDragging();
+  // Covers the magnifier too: its click reaches the stage.
+  if (ui.stage) {
+    ui.stage.addEventListener("click", function () {
+      if (!state.onProduct) enlargeStage();
+    });
+  }
+
   layoutArea();
   renderImageLayers();
-  enableControls(false);
   updateCartButton();
   restore();
 })();
@@ -3427,6 +3422,10 @@ export function renderCustomizePage({
 
   const variantTitle = escapeHtml(product?.variantTitle);
   const productPrice = escapeHtml(product?.price);
+  // "Ceramic Pink" is Gelato's name for it; the customer picked pink.
+  const chosenColour = escapeHtml(
+    toTrimmedString(product?.colour).replace(/^ceramic\s+(?=\S)/i, ""),
+  );
   const templateName = escapeHtml(mapping?.templateName);
 
   const templateChooser =
@@ -3518,19 +3517,20 @@ export function renderCustomizePage({
             Your design here
           </div>
         </div>
+
+        <button type="button" class="mtcp__enlarge" id="mtcp-enlarge"
+                aria-label="Enlarge this picture">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21M10.5 7.5v6M7.5 10.5h6"/></svg>
+        </button>
       </div>
 
       <div class="mtcp__thumbs" id="mtcp-thumbs" hidden></div>
+      ${
+        chosenColour
+          ? `<p class="mtcp__colour" id="mtcp-colour">Colour chosen: <strong>${chosenColour}</strong></p>`
+          : ""
+      }
 
-      <div class="mtcp__zoom">
-        <button type="button" class="mtcp__zoom-btn" id="mtcp-zoom-out"
-                aria-label="Zoom out" disabled>&minus;</button>
-        <span class="mtcp__zoom-val" id="mtcp-zoom-value">100%</span>
-        <button type="button" class="mtcp__zoom-btn" id="mtcp-zoom-in"
-                aria-label="Zoom in" disabled>+</button>
-        <button type="button" class="mtcp__zoom-btn" id="mtcp-zoom-reset"
-                aria-label="Reset position and zoom" disabled>&#8635;</button>
-      </div>
     </div>
 
     <div class="mtcp__panel">
@@ -3669,8 +3669,7 @@ export function renderCustomizePage({
         </p>
 
         <p class="mtcp__help">
-          Adjust your artwork on the product &mdash; drag to move, use +/&minus; to
-          zoom. What you see here is exactly what we&rsquo;ll print.
+          What you see here is exactly what we&rsquo;ll print.
         </p>
 
         <button type="button" class="mtcp__btn mtcp__btn--outline mtcp__btn--block"
