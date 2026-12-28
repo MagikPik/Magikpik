@@ -939,6 +939,15 @@ const STYLES = `
 
 .mtcp__thumbs[hidden] { display: none; }
 
+.mtcp__colour {
+  color: var(--mtc-body);
+  font-size: 16px;
+  margin: 12px 0 0;
+  text-align: center;
+}
+
+.mtcp__colour strong { color: var(--mtc-ink); }
+
 .mtcp__thumb {
   background: var(--mtc-stage);
   border: 2px solid transparent;
@@ -2331,6 +2340,12 @@ const SCRIPT = `
       });
     }
 
+    // The design's gallery holds every colour, and nothing in it says which
+    // picture is which. Cycling through it showed a customer who had picked
+    // pink a black mug, then a white one. The photo already on the stage is
+    // the chosen colour's own, so it stays.
+    if (DATA.product && DATA.product.colour) return [];
+
     var mapping = state.mapping;
     var paths = (mapping && mapping.imagePaths) || [];
 
@@ -3316,6 +3331,10 @@ export function renderCustomizePage({
 
   const variantTitle = escapeHtml(product?.variantTitle);
   const productPrice = escapeHtml(product?.price);
+  // "Ceramic Pink" is Gelato's name for it; the customer picked pink.
+  const chosenColour = escapeHtml(
+    toTrimmedString(product?.colour).replace(/^ceramic\s+(?=\S)/i, ""),
+  );
   const templateName = escapeHtml(mapping?.templateName);
 
   const templateChooser =
@@ -3410,6 +3429,11 @@ export function renderCustomizePage({
       </div>
 
       <div class="mtcp__thumbs" id="mtcp-thumbs" hidden></div>
+      ${
+        chosenColour
+          ? `<p class="mtcp__colour" id="mtcp-colour">Colour chosen: <strong>${chosenColour}</strong></p>`
+          : ""
+      }
 
       <div class="mtcp__zoom">
         <button type="button" class="mtcp__zoom-btn" id="mtcp-zoom-out"

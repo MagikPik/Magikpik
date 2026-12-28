@@ -87,6 +87,10 @@
     this.productImage = this.dataset.productImage || "";
     this.productType = this.dataset.productType || "";
     this.variantTitle = this.dataset.variantTitle || "";
+    // The colour's own option value, and which option it is. Empty when the
+    // product is not sold by colour.
+    this.colour = this.dataset.colour || "";
+    this.colourIndex = this.dataset.colourIndex || "";
     this.price = this.dataset.price || "";
     this.proxyBase = (this.dataset.proxyBase || "/apps/magiktoon").replace(/\/$/, "");
     this.requireCustomization = this.dataset.blockRequired !== "false";
@@ -140,6 +144,7 @@
     if (this.productTitle) params.set("product_title", this.productTitle);
     if (this.productImage) params.set("product_image", this.productImage);
     if (this.variantTitle) params.set("variant_title", this.variantTitle);
+    if (this.colour) params.set("colour", this.colour);
     if (this.price) params.set("price", this.price);
     if (this.productType) params.set("product_type", this.productType);
 
@@ -190,6 +195,9 @@
         ).forEach(function (sibling) {
           sibling.classList.toggle("is-selected", sibling === button);
         });
+
+        var label = query(button.closest("[data-mtc-option]"), ".mtc__option-name strong");
+        if (label) label.textContent = button.dataset.mtcOptionValue;
 
         self.applyVariant();
       });
@@ -277,6 +285,7 @@
     // with, so a white mug was personalised on a picture of a black one.
     if (match.title) this.variantTitle = match.title;
     if (match.image) this.productImage = match.image;
+    if (this.colourIndex !== "") this.colour = match.options[Number(this.colourIndex)] || "";
 
     var price = query(this.root, "[data-mtc-price]");
 
