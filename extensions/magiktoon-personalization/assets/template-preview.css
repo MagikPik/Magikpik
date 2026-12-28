@@ -210,6 +210,24 @@
   }
 }
 
+/*
+ * The theme gives this section no side margin, so on a phone the text ran hard
+ * against both edges and the page looked zoomed in. 20px lines up with the
+ * theme's own header.
+ */
+@media (max-width: 1024px) {
+  .mtcv-split {
+    box-sizing: border-box;
+    padding-inline: 32px;
+  }
+}
+
+@media (max-width: 749px) {
+  .mtcv-split {
+    padding-inline: 20px;
+  }
+}
+
 @container (min-width: 861px) {
   /* The image follows the page while the detail column is read. */
   .mtcv-split__grid > .mtcv {
