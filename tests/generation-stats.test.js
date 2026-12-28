@@ -165,6 +165,14 @@ test("a combination merely close to the ceiling is flagged before it fails", () 
   assert.equal(risk.severity, "at-risk");
 });
 
+test("a combination inside the target is not called close to the ceiling", () => {
+  // 34s was the warning level under the old 40s ceiling. It outlived it, and
+  // reported 36s runs as close to 90s.
+  const groups = groupBy([run({ durationMs: 36000 }), run({ durationMs: 48000 })]);
+
+  assert.deepEqual(riskyGroups(groups), []);
+});
+
 test("a comfortable combination is not flagged", () => {
   const groups = groupBy([run({ durationMs: 18000 }), run({ durationMs: 21000 })]);
 
