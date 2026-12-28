@@ -79,6 +79,10 @@ test("the product picture can be enlarged", () => {
   assert.doesNotMatch(html, /touch-action: none/);
 });
 
+test("there are no zoom or drag controls, nor instructions for them", () => {
+  assert.doesNotMatch(render(), /mtcp-zoom|mtcp__zoom|drag to move|setZoom|bindDragging|enableControls/);
+});
+
 test("the back link returns to the product page", () => {
   const html = render();
 
@@ -148,9 +152,9 @@ test("the mockups get a thumbnail row under the main image, hidden until there a
   const html = render();
 
   assert.ok(html.includes('<div class="mtcp__thumbs" id="mtcp-thumbs" hidden></div>'));
-  // Under the stage, above the zoom controls.
+  // Under the stage, above the steps.
   assert.ok(html.indexOf('id="mtcp-thumbs"') > html.indexOf('id="mtcp-stage"'));
-  assert.ok(html.indexOf('id="mtcp-thumbs"') < html.indexOf('id="mtcp-zoom-out"'));
+  assert.ok(html.indexOf('id="mtcp-thumbs"') < html.indexOf('class="mtcp__panel"'));
 });
 
 test("Gelato's mockups replace the quick stand-ins instead of being added to them", () => {

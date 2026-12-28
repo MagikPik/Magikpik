@@ -237,17 +237,12 @@ const STYLES = `
 }
 
 
-/*
- * The whole stage is the drag surface, not just the guide: a mug's print area
- * is a narrow band, and grabbing a few millimetres of it is not usable.
- */
 .mtcp__stage {
   cursor: zoom-in;
   /* A finger on the picture must still scroll the page. */
   touch-action: pan-y;
 }
 
-.mtcp__stage.is-dragging { cursor: grabbing; }
 .mtcp__stage:focus-visible { outline: 2px solid var(--mtc-accent); outline-offset: 3px; }
 
 .mtcp__area {
@@ -317,40 +312,6 @@ const STYLES = `
   justify-items: center;
   padding: 8px;
   position: absolute;
-  text-align: center;
-}
-
-.mtcp__zoom {
-  align-items: center;
-  display: flex;
-  gap: 12px;
-  justify-content: center;
-  margin-top: 16px;
-}
-
-.mtcp__zoom-btn {
-  background: var(--mtc-surface);
-  border: 1.5px solid var(--mtc-border-strong);
-  border-radius: 50%;
-  cursor: pointer;
-  font-size: 20px;
-  height: 40px;
-  line-height: 1;
-  width: 40px;
-}
-
-.mtcp__zoom-btn:hover:not(:disabled) {
-  border-color: var(--mtc-accent);
-  color: var(--mtc-accent);
-}
-
-.mtcp__zoom-btn:disabled { cursor: not-allowed; opacity: 0.45; }
-
-.mtcp__zoom-val {
-  color: var(--mtc-body);
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-  min-width: 56px;
   text-align: center;
 }
 
@@ -1260,10 +1221,6 @@ const SCRIPT = `
     area: el("mtcp-area"),
     art: el("mtcp-art"),
     areaEmpty: el("mtcp-area-empty"),
-    zoomOut: el("mtcp-zoom-out"),
-    zoomIn: el("mtcp-zoom-in"),
-    zoomReset: el("mtcp-zoom-reset"),
-    zoomValue: el("mtcp-zoom-value"),
     drop: el("mtcp-drop"),
     file: el("mtcp-file"),
     dropTitle: el("mtcp-drop-title"),
@@ -1343,15 +1300,10 @@ const SCRIPT = `
     placement: { x: 0.5, y: 0.5, zoom: 1 },
     saved: null,
     busy: false,
-    drag: null,
     // The chosen DESIGN. The product and variant being purchased never change
     // with it — only the artwork template applied to that same product does.
     mapping: DATA.mapping
   };
-
-  function clamp(value, min, max) {
-    return Math.min(Math.max(value, min), max);
-  }
 
   function aspect() {
     var ratio = state.mapping && state.mapping.placeholderAspectRatio;
@@ -1905,170 +1857,6 @@ const SCRIPT = `
     show(ui.art);
   }
 
-  function setZoom(value) {
-    state.placement.zoom = clamp(value, 0.2, 5);
-    if (ui.zoomValue) {
-      ui.zoomValue.textContent = Math.round(state.placement.zoom * 100) + "%";
-    }
-    renderArtwork();
-  }
-
-  function enableControls(enabled) {
-    [ui.zoomIn, ui.zoomOut, ui.zoomReset].forEach(function (button) {
-      if (button) button.disabled = !enabled;
-    });
-
-    // With no separate Save button, Add to Cart is what a photo unlocks.
-    updateCartButton();
-  }
-
-  /**
-   * Drag to reposition, wheel or pinch to zoom, arrow keys to nudge.
-   *
-   * Events are bound to the whole stage rather than the print guide: the guide
-   * can be a narrow band — a mug's is 200 x 96 — and asking someone to grab a
-   * few millimetres of it is not a usable editor. Movement is still measured
-   * against the guide, so a drag means the same thing wherever it starts.
-   */
-  function bindDragging() {
-    var surface = ui.stage;
-
-    if (!surface) return;
-
-    var pointers = {};
-    var pinch = null;
-
-    function areaSize() {
-      var rect = ui.area.getBoundingClientRect();
-
-      return {
-        width: rect.width || 1,
-        height: rect.height || 1
-      };
-    }
-
-    surface.addEventListener("pointerdown", function (event) {
-      // Only artwork drawn over the product can be dragged. Anything else on
-      // the stage is a finished picture, and a touch on it is a tap or a scroll.
-      if (!state.image || !state.onProduct) return;
-
-      pointers[event.pointerId] = { x: event.clientX, y: event.clientY };
-
-      var ids = Object.keys(pointers);
-
-      if (ids.length === 2) {
-        // Two fingers: pinch to zoom instead of dragging.
-        var a = pointers[ids[0]];
-        var b = pointers[ids[1]];
-
-        pinch = {
-          distance: Math.hypot(a.x - b.x, a.y - b.y) || 1,
-          zoom: state.placement.zoom
-        };
-
-        state.drag = null;
-      } else {
-        var size = areaSize();
-
-        state.drag = {
-          pointerId: event.pointerId,
-          startX: event.clientX,
-          startY: event.clientY,
-          originX: state.placement.x,
-          originY: state.placement.y,
-          width: size.width,
-          height: size.height
-        };
-      }
-
-      surface.setPointerCapture(event.pointerId);
-      surface.classList.add("is-dragging");
-      event.preventDefault();
-    });
-
-    surface.addEventListener("pointermove", function (event) {
-      if (!pointers[event.pointerId]) return;
-
-      pointers[event.pointerId] = { x: event.clientX, y: event.clientY };
-
-      var ids = Object.keys(pointers);
-
-      if (pinch && ids.length === 2) {
-        var a = pointers[ids[0]];
-        var b = pointers[ids[1]];
-        var distance = Math.hypot(a.x - b.x, a.y - b.y) || 1;
-
-        setZoom(pinch.zoom * (distance / pinch.distance));
-        return;
-      }
-
-      if (!state.drag || state.drag.pointerId !== event.pointerId) return;
-
-      state.placement.x = clamp(
-        state.drag.originX + (event.clientX - state.drag.startX) / state.drag.width,
-        -0.5,
-        1.5
-      );
-
-      state.placement.y = clamp(
-        state.drag.originY + (event.clientY - state.drag.startY) / state.drag.height,
-        -0.5,
-        1.5
-      );
-
-      renderArtwork();
-    });
-
-    function endDrag(event) {
-      delete pointers[event.pointerId];
-
-      if (Object.keys(pointers).length < 2) pinch = null;
-
-      if (state.drag && state.drag.pointerId === event.pointerId) {
-        state.drag = null;
-      }
-
-      if (Object.keys(pointers).length === 0) {
-        surface.classList.remove("is-dragging");
-      }
-    }
-
-    surface.addEventListener("pointerup", endDrag);
-    surface.addEventListener("pointercancel", endDrag);
-    surface.addEventListener("pointerleave", endDrag);
-
-    surface.addEventListener("wheel", function (event) {
-      if (!state.image) return;
-      event.preventDefault();
-      setZoom(state.placement.zoom * (event.deltaY < 0 ? 1.08 : 0.92));
-    }, { passive: false });
-
-    // Keyboard nudging, so placement does not require a mouse.
-    surface.setAttribute("tabindex", "0");
-
-    surface.addEventListener("keydown", function (event) {
-      if (!state.image) return;
-
-      var step = event.shiftKey ? 0.05 : 0.01;
-      var moved = true;
-
-      if (event.key === "ArrowLeft") state.placement.x -= step;
-      else if (event.key === "ArrowRight") state.placement.x += step;
-      else if (event.key === "ArrowUp") state.placement.y -= step;
-      else if (event.key === "ArrowDown") state.placement.y += step;
-      else if (event.key === "+" || event.key === "=") setZoom(state.placement.zoom * 1.1);
-      else if (event.key === "-") setZoom(state.placement.zoom / 1.1);
-      else moved = false;
-
-      if (!moved) return;
-
-      event.preventDefault();
-      state.placement.x = clamp(state.placement.x, -0.5, 1.5);
-      state.placement.y = clamp(state.placement.y, -0.5, 1.5);
-      renderArtwork();
-    });
-  }
-
   /** Upload problems are shown beside the upload box, where the customer is looking. */
   function setUploadError(message) {
     if (!ui.uploadError) { setError(message); return; }
@@ -2194,9 +1982,6 @@ const SCRIPT = `
       stopRotating();
       showView(0);
 
-      // Nothing to drag or zoom until the artwork is actually on the mug.
-      enableControls(false);
-      setZoom(1);
       renderArtwork();
       updateGenerateButton();
       updatePreviewButton();
@@ -2561,8 +2346,6 @@ const SCRIPT = `
           state.saved = null;
           hide(ui.savedBox);
 
-          enableControls(true);
-          setZoom(1);
           renderArtwork();
           updateGenerateButton();
           updatePreviewButton();
@@ -2647,7 +2430,6 @@ const SCRIPT = `
     setError("");
     setSuccess("");
 
-    enableControls(false);
     renderArtwork();
     updateGenerateButton();
     updatePreviewButton();
@@ -2722,9 +2504,6 @@ const SCRIPT = `
     }
 
     if (ui.stage) ui.stage.classList.toggle("is-viewing", isReference);
-
-    // Only the editable view can be adjusted.
-    enableControls(!isReference && Boolean(state.image));
 
     if (ui.viewCount) {
       ui.viewCount.textContent = state.viewIndex + 1 + " / " + views.length;
@@ -2884,8 +2663,7 @@ const SCRIPT = `
     // Back to the product's own shape now the mockup is gone.
     setStageRatio(ui.productImg);
 
-    // The built preview is adjustable again once the mockup is gone.
-    enableControls(Boolean(state.image));
+    updateCartButton();
     updatePreviewButton();
   }
 
@@ -3010,9 +2788,6 @@ const SCRIPT = `
           showView(0);
 
           if (ui.stage) ui.stage.classList.add("is-mockup");
-
-          // Nothing to drag or zoom on a finished mockup.
-          enableControls(false);
 
           if (ui.mockupNote) {
             ui.mockupNote.textContent =
@@ -3359,13 +3134,6 @@ const SCRIPT = `
     ui.file.addEventListener("change", function () { readFile(ui.file.files[0]); });
   }
 
-  if (ui.zoomIn) ui.zoomIn.addEventListener("click", function () { setZoom(state.placement.zoom * 1.15); });
-  if (ui.zoomOut) ui.zoomOut.addEventListener("click", function () { setZoom(state.placement.zoom / 1.15); });
-  if (ui.zoomReset) ui.zoomReset.addEventListener("click", function () {
-    state.placement = { x: 0.5, y: 0.5, zoom: 1 };
-    setZoom(1);
-  });
-
   if (ui.fileRemove) ui.fileRemove.addEventListener("click", removePhoto);
 
   if (ui.generate) ui.generate.addEventListener("click", generate);
@@ -3417,11 +3185,6 @@ const SCRIPT = `
   ].forEach(function (pair) {
     if (!pair[0]) return;
 
-    // The whole stage is a drag surface, so these must not start a drag.
-    pair[0].addEventListener("pointerdown", function (event) {
-      event.stopPropagation();
-    });
-
     pair[0].addEventListener("click", function (event) {
       event.preventDefault();
       event.stopPropagation();
@@ -3451,10 +3214,8 @@ const SCRIPT = `
     });
   }
 
-  bindDragging();
   layoutArea();
   renderImageLayers();
-  enableControls(false);
   updateCartButton();
   restore();
 })();
@@ -3770,15 +3531,6 @@ export function renderCustomizePage({
           : ""
       }
 
-      <div class="mtcp__zoom">
-        <button type="button" class="mtcp__zoom-btn" id="mtcp-zoom-out"
-                aria-label="Zoom out" disabled>&minus;</button>
-        <span class="mtcp__zoom-val" id="mtcp-zoom-value">100%</span>
-        <button type="button" class="mtcp__zoom-btn" id="mtcp-zoom-in"
-                aria-label="Zoom in" disabled>+</button>
-        <button type="button" class="mtcp__zoom-btn" id="mtcp-zoom-reset"
-                aria-label="Reset position and zoom" disabled>&#8635;</button>
-      </div>
     </div>
 
     <div class="mtcp__panel">
@@ -3917,8 +3669,7 @@ export function renderCustomizePage({
         </p>
 
         <p class="mtcp__help">
-          Adjust your artwork on the product &mdash; drag to move, use +/&minus; to
-          zoom. What you see here is exactly what we&rsquo;ll print.
+          What you see here is exactly what we&rsquo;ll print.
         </p>
 
         <button type="button" class="mtcp__btn mtcp__btn--outline mtcp__btn--block"
