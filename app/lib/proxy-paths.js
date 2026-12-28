@@ -61,3 +61,10 @@ export function mockupProxyPath(url) {
 
   return `${base}/mockup`;
 }
+
+/** Where the customizer page can send a photo the phone itself cannot open. */
+export function photoProxyPath(url) {
+  const base = normalizeProxyBase(url?.searchParams?.get("proxy_base"));
+
+  return `${base}/photo`;
+}

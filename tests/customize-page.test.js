@@ -526,7 +526,8 @@ test("a photo that never opens cannot leave the page on Uploading", () => {
   // reporting nothing at all.
   assert.match(read, /function fail\(message\) \{[\s\S]*?clearFileRow\(\)/);
   assert.match(read, /image\.onerror = function \(\) \{\s*fail\(/);
-  assert.match(read, /setTimeout\(function \(\) \{\s*fail\(/);
+  assert.match(read, /setTimeout\(unread, PHOTO_TIMEOUT_MS\)/);
+  assert.match(read, /function unread\(\) \{[\s\S]*?fail\(/);
 });
 
 test("the page script parses", () => {
