@@ -1205,7 +1205,7 @@ const SCRIPT = `
   // PNG is sent untouched.
   var MAX_PHOTO_EDGE = 3000;
   var SEND_AS_IS_BYTES = 2 * 1024 * 1024;
-  var PHOTO_TIMEOUT_MS = 30000;
+  var PHOTO_TIMEOUT_MS = 45000;
   var photoToken = 0;
   var STORAGE_KEY = "mtc:design:" + DATA.productId;
 
@@ -1901,6 +1901,163 @@ const SCRIPT = `
     return dataUrl;
   }
 
+  /** The picture type its first bytes say it is; the phone's label can be wrong. */
+  function sniffType(bytes, fallback) {
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) return "image/jpeg";
+    if (bytes[0] === 0x89 && bytes[1] === 0x50) return "image/png";
+    return fallback && fallback.indexOf("image/") === 0 ? fallback : "image/jpeg";
+  }
+
+  /**
+   * Bytes to a data URL by hand, so that nothing after the first read depends
+   * on the browser's file handling again.
+   */
+  function toDataUrl(bytes, type) {
+    var parts = [];
+    // Divisible by three, so the encoded pieces join without padding between.
+    var size = 24576;
+
+    for (var i = 0; i < bytes.length; i += size) {
+      parts.push(window.btoa(String.fromCharCode.apply(null, bytes.subarray(i, i + size))));
+    }
+
+    return "data:" + type + ";base64," + parts.join("");
+  }
+
+  /**
+   * Read a chosen photo, by whichever way works on this phone.
+   *
+   * Some iPhones hand over a photo and then never deliver it: no result and no
+   * error, even for a small JPEG already on the phone. Which way of reading is
+   * affected differs, so they are independent attempts and the first to
+   * deliver the whole file wins. The last posts the file to our server.
+   *
+   * marks records each attempt by letter for the reference shown on failure:
+   * "?" never answered, "x" failed, "0" came back empty or short.
+   */
+  function readPhoto(file, marks, onRead, onNothing) {
+    var finished = false;
+    var waiting = 0;
+    var timers = [];
+    var serverTried = false;
+
+    function stop() {
+      finished = true;
+      timers.forEach(function (timer) { window.clearTimeout(timer); });
+    }
+
+    function attempt(letter, run) {
+      if (finished) return;
+      waiting += 1;
+      marks[letter] = "?";
+
+      function lost(mark) {
+        if (marks[letter] !== "?") return;
+        marks[letter] = mark;
+        waiting -= 1;
+        if (finished || waiting > 0) return;
+        // Everything so far has failed: no point waiting out the clock.
+        if (!serverTried) askServer();
+        else { stop(); onNothing(); }
+      }
+
+      function won(result) {
+        if (marks[letter] !== "?") return;
+        marks[letter] = "+";
+        if (finished) return;
+        stop();
+        onRead(result);
+      }
+
+      try {
+        run(function (buffer) {
+          if (!buffer || !buffer.byteLength || buffer.byteLength !== file.size) {
+            lost("0");
+            return;
+          }
+          var bytes = new Uint8Array(buffer);
+          won({ dataUrl: toDataUrl(bytes, sniffType(bytes, file.type)) });
+        }, function () { lost("x"); }, won);
+      } catch (error) {
+        lost("x");
+      }
+    }
+
+    function askServer() {
+      if (serverTried) return;
+      serverTried = true;
+
+      if (!DATA.photoUrl) {
+        if (waiting === 0) { stop(); onNothing(); }
+        return;
+      }
+
+      attempt("P", function (bytes, failed, won) {
+        var form = new FormData();
+        form.append("photo", file, "photo");
+
+        fetch(DATA.photoUrl, { method: "POST", body: form })
+          .then(function (response) { return response.json(); })
+          .then(function (payload) {
+            if (payload && payload.ok && payload.image) won({ dataUrl: payload.image });
+            else failed();
+          })
+          .catch(failed);
+      });
+    }
+
+    function later(ms, run) { timers.push(window.setTimeout(run, ms)); }
+
+    attempt("A", function (done, failed) { file.arrayBuffer().then(done, failed); });
+
+    attempt("F", function (done, failed) {
+      var reader = new FileReader();
+      reader.onload = function () { done(reader.result); };
+      reader.onerror = failed;
+      reader.onabort = failed;
+      reader.readAsArrayBuffer(file);
+    });
+
+    later(1500, function () {
+      attempt("S", function (done, failed) {
+        new Response(file.stream()).arrayBuffer().then(done, failed);
+      });
+
+      attempt("B", function (done, failed) {
+        var url = URL.createObjectURL(file);
+        fetch(url)
+          .then(function (response) { return response.arrayBuffer(); })
+          .then(done, failed)
+          .finally(function () { URL.revokeObjectURL(url); });
+      });
+    });
+
+    later(5000, askServer);
+
+    return stop;
+  }
+
+  /** Tell the server log which attempts failed. No name and no picture. */
+  function reportPhoto(outcome, reference, file, startedAt) {
+    if (!DATA.photoUrl) return;
+
+    try {
+      fetch(DATA.photoUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          outcome: outcome,
+          reference: reference,
+          ms: Date.now() - startedAt,
+          bytes: file.size,
+          type: file.type,
+          worker: Boolean(navigator.serviceWorker && navigator.serviceWorker.controller),
+          browser: navigator.userAgent
+        })
+      }).catch(function () {});
+    } catch (error) { /* a report must never affect the page */ }
+  }
+
   function readFile(file) {
     if (!file) return;
 
@@ -1908,39 +2065,43 @@ const SCRIPT = `
     setSuccess("");
     setUploadError("");
 
-    // Cleared so that choosing the same photo again still counts as a change.
-    if (ui.file) ui.file.value = "";
-
     // Some Android pickers give no useful type, so only a type that is
     // definitely not a picture is refused here. Decoding it is the real test.
     if (file.type && file.type !== "application/octet-stream" && file.type.indexOf("image/") !== 0) {
+      if (ui.file) ui.file.value = "";
       setUploadError("Please choose a JPEG or PNG image.");
       return;
     }
 
     if (file.size > MAX_BYTES) {
+      if (ui.file) ui.file.value = "";
       setUploadError("That image is larger than " + Math.round(MAX_BYTES / 1048576) + "MB.");
       return;
     }
 
+    // The row describes one photo, so the previous one goes before this starts.
+    if (state.uploadDataUrl) removePhoto(true);
+
     // A newer choice, or removing the photo, makes this one irrelevant.
     var token = (photoToken += 1);
     var name = file.name || "Your photo";
-    var objectUrl = "";
+    var startedAt = Date.now();
+    var marks = {};
     var timer = null;
-
-    // The row describes one photo, so the previous one goes before this starts.
-    if (state.uploadDataUrl) {
-      removePhoto();
-      token = photoToken;
-    }
+    var stopReading = null;
 
     showFileRow(name, 20, false);
 
+    function reference() {
+      return Object.keys(marks).map(function (letter) { return letter + marks[letter]; }).join(" ");
+    }
+
     function release() {
       window.clearTimeout(timer);
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      objectUrl = "";
+      if (stopReading) stopReading();
+      // Emptied only now, so that choosing the same photo again still counts
+      // as a change. Doing it before the photo was read risks losing the file.
+      if (token === photoToken && ui.file) ui.file.value = "";
     }
 
     function fail(message) {
@@ -1951,15 +2112,19 @@ const SCRIPT = `
       setUploadError(message);
     }
 
-    // A photo still in iCloud or Google Photos may never arrive, and the
-    // browser reports nothing when that happens.
-    timer = window.setTimeout(function () {
-      fail("Your photo is taking too long to open. If it is stored online, save it to your phone first, then try again.");
-    }, PHOTO_TIMEOUT_MS);
+    function unread() {
+      if (token !== photoToken) return;
+      reportPhoto("failed", reference(), file, startedAt);
+      fail("Your phone did not let us open this photo. Please try again, or try another photo. (Reference: " + reference() + ")");
+    }
+
+    timer = window.setTimeout(unread, PHOTO_TIMEOUT_MS);
 
     function accept(image, dataUrl) {
       release();
       if (token !== photoToken) return;
+
+      if (Date.now() - startedAt > 4000) reportPhoto("slow", reference(), file, startedAt);
 
       state.image = image;
       // Pending: confirmed in the file row, absent from the product.
@@ -1997,35 +2162,32 @@ const SCRIPT = `
       image.src = source;
     }
 
-    // An object URL rather than a data URL: the phone never has to hold the
-    // full-size photo as text as well as a picture.
-    objectUrl = URL.createObjectURL(file);
-
-    load(objectUrl, function (original) {
-      var dataUrl;
-
+    stopReading = readPhoto(file, marks, function (read) {
+      if (token !== photoToken) return;
       showFileRow(name, 60, false);
 
-      try {
-        dataUrl = shrinkPhoto(original, file);
-      } catch (error) {
-        console.warn("[magiktoon] photo could not be prepared", error);
-        fail("That photo could not be prepared. Please try a smaller one.");
-        return;
-      }
+      load(read.dataUrl, function (original) {
+        var smaller;
 
-      if (dataUrl) {
-        load(dataUrl, function (image) { accept(image, dataUrl); });
-        return;
-      }
+        try {
+          smaller = shrinkPhoto(original, {
+            size: file.size,
+            type: read.dataUrl.slice(5, read.dataUrl.indexOf(";"))
+          });
+        } catch (error) {
+          console.warn("[magiktoon] photo could not be prepared", error);
+          fail("That photo could not be prepared. Please try a smaller one.");
+          return;
+        }
 
-      var reader = new FileReader();
-      reader.onload = function () {
-        load(reader.result, function (image) { accept(image, reader.result); });
-      };
-      reader.onerror = function () { fail("That file could not be read."); };
-      reader.readAsDataURL(file);
-    });
+        if (!smaller) {
+          accept(original, read.dataUrl);
+          return;
+        }
+
+        load(smaller, function (image) { accept(image, smaller); });
+      });
+    }, unread);
   }
 
   /** Render the print file at the placeholder's own shape, never a fixed square. */
@@ -2401,7 +2563,7 @@ const SCRIPT = `
   }
 
   /** Discard the photo and everything derived from it. */
-  function removePhoto() {
+  function removePhoto(keepInput) {
     // Abandons a photo that is still opening.
     photoToken += 1;
     setUploadError("");
@@ -2422,7 +2584,9 @@ const SCRIPT = `
     state.generationId = "";
     state.saved = null;
 
-    if (ui.file) ui.file.value = "";
+    // Kept while a newly chosen photo is still to be read. A click passes an
+    // event here, hence the strict comparison.
+    if (ui.file && keepInput !== true) ui.file.value = "";
 
     clearFileRow();
     clearMockup();
@@ -3329,6 +3493,7 @@ export function renderCustomizePage({
   customizationUrl,
   generateUrl,
   mockupUrl,
+  photoUrl,
   proxyBase = "/apps/magiktoon",
 }) {
   const options = Array.isArray(templates) && templates.length > 0
@@ -3343,6 +3508,7 @@ export function renderCustomizePage({
     customizationUrl,
     generateUrl,
     mockupUrl,
+    photoUrl,
     returnUrl,
     product: product || null,
     proxyBase,

@@ -56,6 +56,7 @@ import {
   generateProxyPath,
   mockupProxyPath,
   normalizeProxyBase,
+  photoProxyPath,
 } from "./proxy-paths.js";
 import {
   IMAGE_CACHE_SECONDS,
@@ -935,6 +936,7 @@ export async function storefrontCustomizePageLoader({ request }) {
       customizationUrl: customizationProxyPath(url),
       generateUrl: generateProxyPath(url),
       mockupUrl: mockupProxyPath(url),
+      photoUrl: photoProxyPath(url),
       proxyBase: normalizeProxyBase(url.searchParams.get("proxy_base")),
       // Passed through from the theme so the page can state the exact product,
       // variant and price being bought. Display only — the cart is built from
