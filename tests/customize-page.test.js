@@ -478,3 +478,31 @@ test("nothing recognisable anywhere gives a vague but never wrong noun", () => {
   assert.equal(resolveProductNoun("Something Unrecognisable", "Print Material"), "Product");
   assert.equal(resolveProductNoun("", ""), "Product");
 });
+
+test("an upload problem is shown beside the upload box, not at the foot of the page", () => {
+  const html = render();
+  const upload = html.indexOf('id="mtcp-upload-error"');
+
+  assert.ok(upload > html.indexOf('id="mtcp-file-row"'));
+  assert.ok(upload < html.indexOf('id="mtcp-generate"'));
+});
+
+test("a photo that never opens cannot leave the page on Uploading", () => {
+  const html = render();
+  const read = html.slice(
+    html.indexOf("function readFile(file)"),
+    html.indexOf("function renderPrintFile"),
+  );
+
+  // Every way out clears the row through fail(), including the browser
+  // reporting nothing at all.
+  assert.match(read, /function fail\(message\) \{[\s\S]*?clearFileRow\(\)/);
+  assert.match(read, /image\.onerror = function \(\) \{\s*fail\(/);
+  assert.match(read, /setTimeout\(function \(\) \{\s*fail\(/);
+});
+
+test("the page script parses", () => {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(render())[1];
+
+  assert.doesNotThrow(() => new Function(script));
+});
