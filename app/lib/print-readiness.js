@@ -107,3 +107,16 @@ export function describeReadiness(result) {
 
   return result.blockers.map((blocker) => `${blocker.code}: ${blocker.detail}`).join("\n");
 }
+
+/**
+ * Has this design lost its print settings, or never had them?
+ *
+ * They are the sheet size and a print position for every layer. Without them
+ * no print file is built: orders are held, and designs in the client's own
+ * fonts show no preview. Re-creating a product is the usual cause.
+ */
+export function missingPrintSettings(mapping) {
+  const layers = normalizeLayers(mapping?.layers);
+
+  return !hasPrintArea(resolvePrintGeometry(mapping)) || layers.some((layer) => !layer.print);
+}

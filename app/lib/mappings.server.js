@@ -9,6 +9,8 @@ import { asArray, toNumericShopifyId, toTrimmedString } from "./normalize.js";
 import { expectedGenerationMs } from "./generation-config.js";
 import { normalizeLayers } from "./layers.js";
 import { forgetMappingPreview } from "./gelato-preview.server.js";
+import { savedPrintSettings } from "./print-layout-store.server.js";
+import { missingPrintSettings } from "./print-readiness.js";
 import {
   normalizeMappingInput,
   placeholderAspectRatio,
@@ -171,7 +173,12 @@ export async function findMappingForProductDesign(
  *
  * @returns {Promise<{ ok: boolean, errors?: object, mapping?: object, error?: string }>}
  */
-export async function saveMapping(shop, input, { id = "" } = {}, { db = prisma } = {}) {
+export async function saveMapping(
+  shop,
+  input,
+  { id = "" } = {},
+  { db = prisma, findPrintSettings = savedPrintSettings } = {},
+) {
   const mapping = normalizeMappingInput(input);
   const { valid, errors } = validateMapping(mapping);
 
@@ -224,6 +231,17 @@ export async function saveMapping(shop, input, { id = "" } = {}, { db = prisma }
     designRef: mapping.designRef,
     status: mapping.status,
   };
+
+  // A re-created product starts with no print settings. If this Gelato design
+  // had them and has not been edited since, it gets them back.
+  if (missingPrintSettings(data)) {
+    const found = await findPrintSettings(
+      { shop, gelatoTemplateId: data.gelatoTemplateId, layers: data.layers },
+      { db },
+    );
+
+    if (found) Object.assign(data, found);
+  }
 
   const mappingId = toTrimmedString(id);
 
