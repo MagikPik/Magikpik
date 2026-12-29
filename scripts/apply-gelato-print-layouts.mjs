@@ -68,6 +68,21 @@ for (const file of fs.readdirSync(EXPORT_DIR).filter((name) => /^magikpik-templa
   }
 }
 
+// Later exports (magikpik-gelato-designs-<label>.json) replace older copies of
+// the same design; the newest export wins.
+const laterExports = fs
+  .readdirSync(EXPORT_DIR)
+  .filter((name) => /^magikpik-gelato-designs-.+\.json$/.test(name))
+  .map((name) => JSON.parse(fs.readFileSync(path.join(EXPORT_DIR, name), "utf8")))
+  .sort((a, b) => String(a.exportedAt).localeCompare(String(b.exportedAt)));
+
+for (const template of laterExports.flatMap((saved) => saved.templates)) {
+  if (!template.variants?.[0]?.design?.structure) continue;
+  const index = exported.templates.findIndex((t) => template.templateId.startsWith(t.templateId));
+  if (index >= 0) exported.templates[index] = template;
+  else exported.templates.push(template);
+}
+
 if (prefixes.length === 0) {
   console.error("Name at least one Gelato template id.");
   process.exit(1);
@@ -93,19 +108,59 @@ const prisma = new PrismaClient();
 const uploaded = new Map();
 let failed = false;
 
-async function logoKey(imageId, shop) {
-  if (uploaded.has(imageId)) return uploaded.get(imageId);
+/**
+ * A picture as Gelato shows it: trimmed to its box, and stretched to fill it
+ * when its own shape differs by more than rounding (2%).
+ */
+async function gelatoPicture(buffer, { crop, aspect } = {}) {
+  const { default: sharp } = await import("sharp");
+  const meta = await sharp(buffer).metadata();
+  const part = crop || { x: 0, y: 0, width: 1, height: 1 };
+  const stretched =
+    aspect > 0 &&
+    Math.abs((part.width * meta.width) / (part.height * meta.height) / aspect - 1) > 0.02;
+
+  if (!crop && !stretched) return buffer;
+
+  const picture = crop ? await cutPicture(sharp, buffer, meta, crop) : buffer;
+  if (!stretched) return picture;
+
+  const { height } = await sharp(picture).metadata();
+  return sharp(picture)
+    .resize(Math.max(1, Math.round(height * aspect)), height, { fit: "fill" })
+    .png()
+    .toBuffer();
+}
+
+function cutPicture(sharp, buffer, { width, height }, crop) {
+  const left = Math.min(width - 1, Math.round(crop.x * width));
+  const top = Math.min(height - 1, Math.round(crop.y * height));
+
+  return sharp(buffer)
+    .extract({
+      left,
+      top,
+      width: Math.max(1, Math.min(width - left, Math.round(crop.width * width))),
+      height: Math.max(1, Math.min(height - top, Math.round(crop.height * height))),
+    })
+    .png()
+    .toBuffer();
+}
+
+async function logoKey(imageId, shop, shape) {
+  const cacheKey = JSON.stringify([imageId, shape]);
+  if (uploaded.has(cacheKey)) return uploaded.get(cacheKey);
 
   const file = fs.readdirSync(path.join(EXPORT_DIR, "assets")).find((name) => name.startsWith(imageId));
   if (!file) throw new Error(`Logo ${imageId} is not in the export's assets folder.`);
 
   const { storeAsset } = await import("../app/lib/storage.server.js");
-  const key = await storeAsset(fs.readFileSync(path.join(EXPORT_DIR, "assets", file)), {
+  const key = await storeAsset(await gelatoPicture(fs.readFileSync(path.join(EXPORT_DIR, "assets", file)), shape), {
     mimeType: "image/png",
     prefix: `layers/${shop.replace(/\./g, "_")}`,
   });
 
-  uploaded.set(imageId, key);
+  uploaded.set(cacheKey, key);
   return key;
 }
 
@@ -176,7 +231,10 @@ try {
     for (const plan of plans) {
       const logos = Object.fromEntries(
         await Promise.all(
-          plan.report.logos.map(async ({ layerName, imageId }) => [layerName, await logoKey(imageId, plan.row.shop)]),
+          plan.report.logos.map(async ({ layerName, imageId, crop, aspect }) => [
+            layerName,
+            await logoKey(imageId, plan.row.shop, { crop, aspect }),
+          ]),
         ),
       );
       const layers = plan.next.map((layer) =>

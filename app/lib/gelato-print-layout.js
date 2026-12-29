@@ -75,7 +75,8 @@ const rowRank = (name) => (/top/i.test(name) ? 0 : /bottom/i.test(name) ? 2 : 1)
  * @returns {{ layers: object[], printFileRequirements: string, report: {
  *   ok: boolean, matched: [string, string][], unmatchedGelato: string[],
  *   unmatchedLayers: string[], missingFonts: string[],
- *   logos: { layerName: string, imageId: string }[] } }}
+ *   logos: { layerName: string, imageId: string, aspect: number,
+ *     crop?: { x: number, y: number, width: number, height: number } }[] } }}
  */
 export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, height: 100 } } = {}) {
   const inset = BLEED_MM + SAFE_AREA_MM;
@@ -190,8 +191,11 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
   const lowestPhoto = photoIndexes.length ? Math.min(...photoIndexes) : Infinity;
   const under = (m) => media.indexOf(m) < lowestPhoto;
 
-  // A logo is drawn at its image's own rectangle, which Gelato offsets inside
-  // the box (px/py/pw/ph); the transparent margin absorbs the rest.
+  // Gelato offsets a picture inside its box (px/py/pw/ph) and trims whatever
+  // falls outside it. The print gets the same trimmed picture: drawn whole, a
+  // half wreath prints as a full one, and a background taller than the sheet
+  // cannot be drawn at all. `crop` is the part to keep, in fractions of the
+  // picture. A turned box keeps the whole picture.
   function fixedPrint(m, layerName) {
     const image = {
       x: m.x + (Number(m.px) || 0),
@@ -201,9 +205,39 @@ export function convertGelatoDesign(media, layers, { sheetMm = { width: 204, hei
       r: m.r,
     };
 
-    report.logos.push({ layerName, imageId: m.imageId });
+    const kept = {
+      x: Math.max(image.x, m.x),
+      y: Math.max(image.y, m.y),
+      right: Math.min(image.x + image.width, m.x + m.width),
+      bottom: Math.min(image.y + image.height, m.y + m.height),
+    };
+    const width = kept.right - kept.x;
+    const height = kept.bottom - kept.y;
+    const trimmed =
+      !wrapAngle(m.r) &&
+      width > 0 &&
+      height > 0 &&
+      (image.width - width > 0.01 || image.height - height > 0.01);
 
-    return { ...toBox(image), ...(under(m) ? { under: true } : {}) };
+    const crop = trimmed
+      ? {
+          x: (kept.x - image.x) / image.width,
+          y: (kept.y - image.y) / image.height,
+          width: width / image.width,
+          height: height / image.height,
+        }
+      : null;
+
+    // The printed shape, so a picture Gelato stretches to fill its box can be
+    // stretched the same way instead of printing smaller than the box.
+    const aspect = trimmed ? width / height : image.width / image.height;
+
+    report.logos.push({ layerName, imageId: m.imageId, aspect, ...(crop ? { crop } : {}) });
+
+    return {
+      ...toBox(trimmed ? { x: kept.x, y: kept.y, width, height } : image),
+      ...(under(m) ? { under: true } : {}),
+    };
   }
 
   const result = layers.map((layer) => {
