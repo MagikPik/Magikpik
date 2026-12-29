@@ -26,6 +26,7 @@ import {
   useNavigation,
 } from "react-router";
 
+import { PrintLayoutCard } from "../components/PrintLayoutCard";
 import { authenticate } from "../shopify.server";
 import { getMappingById, saveMapping } from "../lib/mappings.server";
 import { listGenerationOptions } from "../lib/generation-settings.server";
@@ -165,6 +166,7 @@ export async function action({ request, params }) {
 
   const result = await saveMapping(session.shop, formData, {
     id: id === NEW_MAPPING_ID ? "" : id,
+    layoutCopied: formData.get("printLayoutCopied") === "true",
   });
 
   if (!result.ok) {
@@ -575,6 +577,7 @@ export default function MappingForm() {
   const [backgroundError, setBackgroundError] = useState("");
   const [blockedFields, setBlockedFields] = useState([]);
   const [selectedLayerName, setSelectedLayerName] = useState("");
+  const [layoutCopied, setLayoutCopied] = useState(false);
 
   // The Gelato store catalog is an escape hatch, not the main road: it is only
   // requested when the merchant opens the browser, and never on page load.
@@ -633,6 +636,9 @@ export default function MappingForm() {
         setTemplate(detail);
 
         if (prefill && detail) {
+          // A layout copied for the previous template was not checked for this one.
+          setLayoutCopied(false);
+
           const variants = asArray(detail.variants);
           const placeholder = artworkPlaceholder(detail.placeholders);
 
@@ -1116,6 +1122,8 @@ export default function MappingForm() {
               {pickerError}
             </Banner>
           ) : null}
+
+          <input type="hidden" name="printLayoutCopied" value={String(layoutCopied)} readOnly />
 
           {/* Every value the action reads, mirrored from component state. */}
           {Object.entries(values).map(([key, value]) => (
@@ -1875,6 +1883,25 @@ export default function MappingForm() {
             </BlockStack>
           </Card>
 
+          <PrintLayoutCard
+            mappingId={mapping?.id || ""}
+            layers={layers}
+            printFileRequirements={values.printFileRequirements}
+            gelatoProductUid={values.gelatoProductUid}
+            backgroundImageKey={values.backgroundImageKey}
+            aspectRatio={values.aspectRatio}
+            placeholders={placeholders}
+            templateLoaded={Boolean(template)}
+            gelatoImages={allPreviewUrls}
+            onApply={(next) => {
+              setValues((current) => ({
+                ...current,
+                layers: JSON.stringify(next.layers),
+                printFileRequirements: next.printFileRequirements,
+              }));
+              setLayoutCopied(true);
+            }}
+          />
 
           <InlineStack align="end" gap="200">
             <Button url="/app/mappings">Cancel</Button>

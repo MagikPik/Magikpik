@@ -9,7 +9,7 @@ import { asArray, toNumericShopifyId, toTrimmedString } from "./normalize.js";
 import { expectedGenerationMs } from "./generation-config.js";
 import { normalizeLayers } from "./layers.js";
 import { forgetMappingPreview } from "./gelato-preview.server.js";
-import { savedPrintSettings } from "./print-layout-store.server.js";
+import { rememberPrintLayout, savedPrintSettings } from "./print-layout-store.server.js";
 import { missingPrintSettings } from "./print-readiness.js";
 import {
   normalizeMappingInput,
@@ -171,13 +171,16 @@ export async function findMappingForProductDesign(
 /**
  * Create or update a mapping from raw form input.
  *
+ * `layoutCopied`: the merchant gave this design another design's print layout
+ * and checked it, so it is kept for the Gelato design like any other.
+ *
  * @returns {Promise<{ ok: boolean, errors?: object, mapping?: object, error?: string }>}
  */
 export async function saveMapping(
   shop,
   input,
-  { id = "" } = {},
-  { db = prisma, findPrintSettings = savedPrintSettings } = {},
+  { id = "", layoutCopied = false } = {},
+  { db = prisma, findPrintSettings = savedPrintSettings, keepPrintSettings = rememberPrintLayout } = {},
 ) {
   const mapping = normalizeMappingInput(input);
   const { valid, errors } = validateMapping(mapping);
@@ -243,6 +246,23 @@ export async function saveMapping(
     if (found) Object.assign(data, found);
   }
 
+  // Never fails the save: the design itself is already stored by then.
+  const keepCopiedLayout = async () => {
+    if (!layoutCopied || !data.gelatoTemplateId || missingPrintSettings(data)) return;
+
+    try {
+      await keepPrintSettings(db, {
+        shop,
+        gelatoTemplateId: data.gelatoTemplateId,
+        layers: data.layers,
+        printFileRequirements: data.printFileRequirements,
+        designedAt: new Date(),
+      });
+    } catch (error) {
+      console.error("[mappings] copied print layout could not be kept:", error.message);
+    }
+  };
+
   const mappingId = toTrimmedString(id);
 
   try {
@@ -261,6 +281,7 @@ export async function saveMapping(
       // The design may now point at a different Gelato template, so anything
       // cached against the old one has to go.
       forgetMappingPreview(saved.id);
+      await keepCopiedLayout();
 
       return { ok: true, mapping: saved };
     }
@@ -276,6 +297,8 @@ export async function saveMapping(
     const saved = await db.productMapping.create({
       data: { shop, ...data },
     });
+
+    await keepCopiedLayout();
 
     return { ok: true, mapping: saved };
   } catch (error) {
