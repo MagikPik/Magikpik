@@ -67,11 +67,20 @@ test("the logo is placed where Gelato draws its image, and flagged for upload", 
   const { layers, report } = convert();
   const logo = byName(layers, "MagikPik Logo 2k transparent background.png");
 
-  // Box 73.13, 91.5; image offset 0, -2.9 and 21.42 x 12.0 mm inside it.
-  assert.ok(near(logo.print.y, (91.5 - 2.9 - 8) / 84, 2e-3));
-  assert.deepEqual(report.logos, [
-    { layerName: "MagikPik Logo 2k transparent background.png", imageId: "a8b50c42-c756-47f8-9cff-75718714fb8e" },
-  ]);
+  // Box 73.13, 91.5 and 6.23 mm high; the 11.96 mm high image starts 2.87 mm
+  // above it. Gelato shows only the part inside the box, so that is printed.
+  assert.ok(near(logo.print.y, (91.5 - 8) / 84, 2e-3));
+  assert.ok(near(logo.print.height, 6.2276 / 84, 2e-3));
+
+  const [{ crop, aspect, ...flagged }, ...others] = report.logos;
+  assert.deepEqual(others, []);
+  assert.deepEqual(flagged, {
+    layerName: "MagikPik Logo 2k transparent background.png",
+    imageId: "a8b50c42-c756-47f8-9cff-75718714fb8e",
+  });
+  assert.ok(near(crop.y, 2.86505 / 11.95769));
+  assert.ok(near(crop.height, 6.22759 / 11.95769));
+  assert.ok(near(aspect, 21.42419 / 6.22759, 1e-3));
 });
 
 test("fixed wording keeps Gelato's text, blank first line included", () => {
@@ -247,4 +256,45 @@ test("a quarter turn the other way pivots the same way", () => {
 
   assert.ok(near(8 + (p.x + p.width / 2) * 188, 35 - 29 / 2, 1e-6));
   assert.ok(near(8 + (p.y + p.height / 2) * 84, 10.3 + 79.2 / 2, 1e-6));
+});
+
+/** One fixed picture on an otherwise empty design. */
+function convertPicture(picture, name = "Laurels (fixed)") {
+  const layers = normalizeLayers([{ type: "image", name, editable: false }]);
+  const { layers: out, report } = convertGelatoDesign(
+    [{ type: "image", name, imageId: "pic", r: 0, ...picture }],
+    layers,
+    { sheetMm: { width: 204, height: 100 } },
+  );
+
+  return { print: out[0].print, logo: report.logos[0] };
+}
+
+test("half a wreath prints as half a wreath: the picture is trimmed to its box", () => {
+  // The Add Your Own award mug: the right half of a 53.3 mm wide wreath.
+  const { print, logo } = convertPicture({
+    x: 107.8, y: 26.3, width: 25.4, height: 34.1, px: -26.5, py: -0.9, pw: 53.3, ph: 35.8,
+  });
+
+  assert.ok(near(print.x, (107.8 - 8) / 188));
+  assert.ok(near(print.width, 25.4 / 188));
+  assert.ok(near(logo.crop.x, 26.5 / 53.3));
+  assert.ok(near(logo.crop.width, 25.4 / 53.3));
+});
+
+test("a background taller than the sheet is trimmed to its box, so it can be drawn", () => {
+  const { print, logo } = convertPicture(
+    { x: 64.4, y: 2, width: 75.3, height: 96, px: 0, py: -2.4, pw: 75.3, ph: 100.9 },
+    "Background.jpeg",
+  );
+
+  assert.ok(near(print.y, (2 - 8) / 84));
+  assert.ok(near(print.height, 96 / 84));
+  assert.ok(near(logo.crop.height, 96 / 100.9));
+});
+
+test("a picture that fits its box is not trimmed", () => {
+  const { logo } = convertPicture({ x: 10, y: 10, width: 40, height: 20, px: 5, py: 0, pw: 30, ph: 20 });
+
+  assert.equal(logo.crop, undefined);
 });
