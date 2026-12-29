@@ -40,16 +40,22 @@ if (envFile) dotenv.config({ path: envFile, override: true });
 const { PrismaClient } = await import("@prisma/client");
 const { convertGelatoDesign } = await import("../app/lib/gelato-print-layout.js");
 const { normalizeLayers } = await import("../app/lib/layers.js");
+const { rememberPrintLayout } = await import("../app/lib/print-layout-store.server.js");
 
 const EXPORT_DIR = path.resolve("design-backups", "gelato-export");
 const exported = JSON.parse(
   fs.readFileSync(path.join(EXPORT_DIR, "magikpik-gelato-designs.json"), "utf8"),
 );
 
+// When each design was read, which decides whether it can be reused later.
+const dated = (saved) =>
+  (saved.templates || []).map((template) => ({ ...template, exportedAt: saved.exportedAt }));
+exported.templates = dated(exported);
+
 // The card designs, exported on their own (magikpik-gelato-cards.json).
 const CARDS_FILE = path.join(EXPORT_DIR, "magikpik-gelato-cards.json");
 if (fs.existsSync(CARDS_FILE)) {
-  exported.templates.push(...JSON.parse(fs.readFileSync(CARDS_FILE, "utf8")).templates);
+  exported.templates.push(...dated(JSON.parse(fs.readFileSync(CARDS_FILE, "utf8"))));
 }
 
 // Designs saved one per file (magikpik-template-<id>.json) where the bulk
@@ -59,10 +65,10 @@ for (const file of fs.readdirSync(EXPORT_DIR).filter((name) => /^magikpik-templa
   const prefix = file.slice("magikpik-template-".length, -".json".length);
   const variants = (saved.designs || []).filter((d) => d.design?.structure);
   const index = exported.templates.findIndex((t) => t.templateId.startsWith(prefix));
-  const entry = { templateId: saved.templateId || prefix, title: `template ${prefix}`, variants };
+  const entry = { templateId: saved.templateId || prefix, title: `template ${prefix}`, variants, exportedAt: saved.exportedAt };
 
   if (index >= 0 && !exported.templates[index].variants?.[0]?.design?.structure) {
-    exported.templates[index] = { ...exported.templates[index], variants };
+    exported.templates[index] = { ...exported.templates[index], variants, exportedAt: saved.exportedAt };
   } else if (index < 0) {
     exported.templates.push(entry);
   }
@@ -76,7 +82,7 @@ const laterExports = fs
   .map((name) => JSON.parse(fs.readFileSync(path.join(EXPORT_DIR, name), "utf8")))
   .sort((a, b) => String(a.exportedAt).localeCompare(String(b.exportedAt)));
 
-for (const template of laterExports.flatMap((saved) => saved.templates)) {
+for (const template of laterExports.flatMap(dated)) {
   if (!template.variants?.[0]?.design?.structure) continue;
   const index = exported.templates.findIndex((t) => template.templateId.startsWith(t.templateId));
   if (index >= 0) exported.templates[index] = template;
@@ -265,6 +271,17 @@ try {
         sameValue(normalizeLayers(after.layers), normalizeLayers(layers));
 
       if (!same) throw new Error(`${plan.row.id}: re-read does not match what was written.`);
+
+      // Kept per design too, so re-creating the product does not lose it.
+      if (plan.template.exportedAt) {
+        await rememberPrintLayout(prisma, {
+          shop: plan.row.shop,
+          gelatoTemplateId: plan.row.gelatoTemplateId,
+          layers,
+          printFileRequirements: plan.printFileRequirements,
+          designedAt: plan.template.exportedAt,
+        });
+      }
       console.log(`  written and verified: ${plan.template.title} (${plan.row.id})`);
     }
   }

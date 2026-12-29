@@ -529,3 +529,23 @@ model GelatoOrderItem {
   @@index([shop, shopifyOrderId])
   @@index([customizationId])
 }
+
+/// Print settings of one Gelato design, kept apart from the product mappings so
+/// re-creating a product does not lose them. See print-layout-store.server.js.
+model PrintLayout {
+  id               String @id @default(cuid())
+  shop             String
+  gelatoTemplateId String
+
+  layers                Json
+  printFileRequirements String
+
+  // When the design looked like this in Gelato. A later edit there makes these
+  // settings out of date, and they are not reused.
+  designedAt DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([shop, gelatoTemplateId])
+}

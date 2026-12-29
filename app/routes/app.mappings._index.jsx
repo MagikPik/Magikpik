@@ -22,6 +22,7 @@ import { authenticate } from "../shopify.server";
 import { listMappings, deleteMapping, setMappingStatus } from "../lib/mappings.server";
 import { resolveTemplatePreviewUrl } from "../lib/gelato-preview.server";
 import { asArray } from "../lib/normalize";
+import { missingPrintSettings } from "../lib/print-readiness";
 import { fulfillmentMode, fulfillmentModeLabel, statusTone } from "../lib/mapping-validation";
 
 /** Milestone 3 asks for three products wired end to end. */
@@ -97,6 +98,9 @@ export default function MappingsIndex() {
 
   const mappings = asArray(loadedMappings);
   const activeCount = mappings.filter((mapping) => mapping.status === "ACTIVE").length;
+  const unprintable = mappings.filter(
+    (mapping) => mapping.status === "ACTIVE" && missingPrintSettings(mapping),
+  );
 
   const busy = fetcher.state !== "idle";
   const message = fetcher.data?.message || "";
@@ -133,6 +137,20 @@ export default function MappingsIndex() {
         {message ? (
           <Banner tone="success" title="Saved">
             {message}
+          </Banner>
+        ) : null}
+
+        {unprintable.length > 0 ? (
+          <Banner
+            tone="warning"
+            title={`${unprintable.length} active ${unprintable.length === 1 ? "design has" : "designs have"} no print settings`}
+          >
+            <p>
+              Orders for {unprintable.length === 1 ? "it" : "them"} are held and
+              cannot be printed until the print settings are restored. This
+              happens when a product is set up again after its design was
+              changed in Gelato.
+            </p>
           </Banner>
         ) : null}
 
@@ -218,6 +236,9 @@ export default function MappingsIndex() {
                         >
                           {fulfillmentModeLabel(mapping)}
                         </Badge>
+                        {missingPrintSettings(mapping) ? (
+                          <Badge tone="warning">Print settings missing</Badge>
+                        ) : null}
                       </InlineStack>
 
                       <Text as="p" tone="subdued">
